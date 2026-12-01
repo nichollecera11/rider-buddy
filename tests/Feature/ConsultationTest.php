@@ -1323,4 +1323,225 @@ class ConsultationTest extends TestCase
             'arrived_at' => null,
         ]);
     }
+    public function test_rider_role_with_verified_mechanic_profile_can_update_assigned_consultation(): void
+    {
+        $rider = User::factory()->create();
+
+        $motorcycle = UserMotorcycle::factory()->create([
+            'user_id' => $rider->id,
+        ]);
+
+        $mechanicUser = User::factory()->create([
+            'role' => 'rider',
+        ]);
+
+        $mechanic = Mechanic::factory()
+            ->verified()
+            ->available()
+            ->create([
+                'user_id' => $mechanicUser->id,
+            ]);
+
+        $consultation = Consultation::create([
+            'user_id' => $rider->id,
+            'mechanic_id' => $mechanic->id,
+            'user_motorcycle_id' => $motorcycle->id,
+            'consultation_type' => 'sos',
+            'issue_description' => 'My motorcycle engine suddenly stopped.',
+            'status' => 'pending',
+        ]);
+
+        $response = $this->actingAs($mechanicUser, 'sanctum')
+            ->putJson("/api/consultations/{$consultation->id}", [
+                'mechanic_notes' => 'Checked the motorcycle.',
+            ]);
+
+        $response->assertOk();
+    }
+    public function test_rider_role_with_verified_mechanic_profile_can_receive_sos_consultation(): void
+    {
+        $rider = User::factory()->create();
+
+        $motorcycle = UserMotorcycle::factory()->create([
+            'user_id' => $rider->id,
+        ]);
+
+        $mechanicUser = User::factory()->create([
+            'role' => 'rider',
+        ]);
+
+        $mechanic = Mechanic::factory()
+            ->verified()
+            ->available()
+            ->create([
+                'user_id' => $mechanicUser->id,
+            ]);
+
+        $response = $this->actingAs($rider, 'sanctum')
+            ->postJson('/api/consultations', [
+                'user_motorcycle_id' => $motorcycle->id,
+                'mechanic_id' => $mechanic->id,
+                'consultation_type' => 'sos',
+                'issue_description' => 'My motorcycle engine suddenly stopped.',
+            ]);
+
+        $response->assertCreated();
+
+        $this->assertDatabaseHas('consultations', [
+            'user_id' => $rider->id,
+            'mechanic_id' => $mechanic->id,
+            'user_motorcycle_id' => $motorcycle->id,
+        ]);
+    }
+    public function test_unverified_mechanic_cannot_access_mechanic_requests(): void
+    {
+        $mechanic = Mechanic::factory()
+            ->unverified()
+            ->available()
+            ->create();
+
+        $this->actingAs($mechanic->user, 'sanctum')
+            ->getJson('/api/mechanic/consultations')
+            ->assertForbidden()
+            ->assertJsonPath(
+                'message',
+                'Unauthorized, You are not eligible to use Mechanic Mode.'
+            );
+    }
+    public function test_rider_role_with_verified_mechanic_profile_can_access_mechanic_requests(): void
+    {
+        $rider = User::factory()->create();
+
+        $motorcycle = UserMotorcycle::factory()->create([
+            'user_id' => $rider->id,
+        ]);
+
+        $mechanicUser = User::factory()->create([
+            'role' => 'rider',
+        ]);
+
+        $mechanic = Mechanic::factory()
+            ->verified()
+            ->available()
+            ->create([
+                'user_id' => $mechanicUser->id,
+            ]);
+
+        $consultation = Consultation::factory()->create([
+            'user_id' => $rider->id,
+            'mechanic_id' => $mechanic->id,
+            'user_motorcycle_id' => $motorcycle->id,
+            'status' => 'pending',
+        ]);
+
+        $this->assertSame('rider', $mechanicUser->role);
+
+        $this->actingAs($mechanicUser, 'sanctum')
+            ->getJson('/api/mechanic/consultations')
+            ->assertOk()
+            ->assertJsonPath('message', 'Mechanic Job Board Retrieved')
+            ->assertJsonPath('count', 1)
+            ->assertJsonFragment([
+                'id' => $consultation->id,
+            ]);
+    }
+    public function test_inactive_mechanic_cannot_access_mechanic_requests(): void
+    {
+        $mechanicUser = User::factory()
+            ->inactive()
+            ->create();
+
+        $mechanic = Mechanic::factory()
+            ->verified()
+            ->available()
+            ->create([
+                'user_id' => $mechanicUser->id,
+            ]);
+
+        $this->assertFalse($mechanicUser->fresh()->is_active);
+
+        $this->actingAs($mechanicUser, 'sanctum')
+            ->getJson('/api/mechanic/consultations')
+            ->assertForbidden()
+            ->assertJsonPath(
+                'message',
+                'Unauthorized, You are not eligible to use Mechanic Mode.'
+            );
+    }
+    public function test_user_without_mechanic_profile_cannot_access_mechanic_requests(): void
+    {
+        $rider = User::factory()->create([
+            'role' => 'rider',
+        ]);
+
+        $this->assertNull($rider->mechanic);
+
+        $this->actingAs($rider, 'sanctum')
+            ->getJson('/api/mechanic/consultations')
+            ->assertForbidden()
+            ->assertJsonPath(
+                'message',
+                'Unauthorized, You are not eligible to use Mechanic Mode.'
+            );
+    }
+    public function test_mechanic_requests_only_returns_own_assigned_consultations(): void
+    {
+        $mechanicUserOne = User::factory()->create([
+            'role' => 'rider',
+        ]);
+
+        $mechanicOne = Mechanic::factory()
+            ->verified()
+            ->available()
+            ->create([
+                'user_id' => $mechanicUserOne->id,
+            ]);
+
+        $mechanicUserTwo = User::factory()->create([
+            'role' => 'rider',
+        ]);
+
+        $mechanicTwo = Mechanic::factory()
+            ->verified()
+            ->available()
+            ->create([
+                'user_id' => $mechanicUserTwo->id,
+            ]);
+
+        $riderOne = User::factory()->create();
+        $motorcycleOne = UserMotorcycle::factory()->create([
+            'user_id' => $riderOne->id,
+        ]);
+
+        $riderTwo = User::factory()->create();
+        $motorcycleTwo = UserMotorcycle::factory()->create([
+            'user_id' => $riderTwo->id,
+        ]);
+
+        $consultationOne = Consultation::factory()->create([
+            'user_id' => $riderOne->id,
+            'mechanic_id' => $mechanicOne->id,
+            'user_motorcycle_id' => $motorcycleOne->id,
+            'status' => 'pending',
+        ]);
+
+        $consultationTwo = Consultation::factory()->create([
+            'user_id' => $riderTwo->id,
+            'mechanic_id' => $mechanicTwo->id,
+            'user_motorcycle_id' => $motorcycleTwo->id,
+            'status' => 'pending',
+        ]);
+
+        $response = $this->actingAs($mechanicUserOne, 'sanctum')
+            ->getJson('/api/mechanic/consultations');
+
+        $response->assertOk()
+            ->assertJsonPath('count', 1)
+            ->assertJsonFragment([
+                'id' => $consultationOne->id,
+            ])
+            ->assertJsonMissing([
+                'id' => $consultationTwo->id,
+            ]);
+    }
 }

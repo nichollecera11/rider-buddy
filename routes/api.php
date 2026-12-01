@@ -20,6 +20,7 @@ use App\Http\Controllers\LTOComplianceController;
 use App\Http\Controllers\DiagnosticReportController;
 use App\Http\Controllers\MaintenanceLogController;
 use App\Http\Controllers\ConsultationQrController;
+use App\Http\Controllers\PersonalMaintenanceEntryController;
 
 
 
@@ -98,6 +99,11 @@ Route::group(['middleware' => ['auth:sanctum', 'not.banned']], function () {
     Route::apiResource('consultations.diagnostic-reports', DiagnosticReportController::class)->shallow();
     Route::apiResource('maintenance-logs', MaintenanceLogController::class)
         ->only(['index', 'store', 'show']);
+    // Personal Maintenance Entries (Rider-owned records)
+    Route::apiResource(
+        'personal-maintenance-entries',
+        PersonalMaintenanceEntryController::class
+    )->only(['index', 'store', 'show', 'update', 'destroy']);
 
 
     // --- RIDER ROUTES ---

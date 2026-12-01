@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use App\Models\PersonalMaintenanceEntry;
 
 class UserMotorcycle extends Model
 {
@@ -70,6 +71,8 @@ class UserMotorcycle extends Model
 
         $this->is_main = true;
     }
-
-
+    public function personalMaintenanceEntries()
+    {
+        return $this->hasMany(PersonalMaintenanceEntry::class);
+    }
 }

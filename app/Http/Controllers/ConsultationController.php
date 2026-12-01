@@ -136,8 +136,7 @@ class ConsultationController extends Controller
                     ->where('is_verified', true)
                     ->where('is_available', true)
                     ->whereHas('user', function ($query) {
-                        $query->where('role', 'mechanic')
-                            ->where('is_active', true)
+                        $query->where('is_active', true)
                             ->where('is_banned', false);
                     })
                     ->find($request->input('mechanic_id'));
@@ -649,13 +648,16 @@ class ConsultationController extends Controller
     public function mechanicRequests()
     {
         try {
-            $mechanic = auth()->user()->mechanic;
+            $user = auth()->user();
 
-            if (!$mechanic) {
+            if (!$user->canUseMechanicMode()) {
                 return response()->json([
-                    'message' => 'Unauthorized, You are not a Mechanic'
+                    'message' => 'Unauthorized, You are not eligible to use Mechanic Mode.'
                 ], 403);
             }
+
+            $mechanic = $user->mechanic;
+
             $consultations = Consultation::where('mechanic_id', $mechanic->id)
                 ->with(['user:id,name', 'motorcycle.brand', 'media'])
                 ->latest()->get();

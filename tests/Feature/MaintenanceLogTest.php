@@ -330,6 +330,53 @@ class MaintenanceLogTest extends TestCase
             'payment_status' => 'pending',
         ]);
     }
+    public function test_rider_role_with_verified_mechanic_profile_can_create_maintenance_log(): void
+    {
+        $rider = User::factory()->create();
+
+        $mechanicUser = User::factory()->create([
+            'role' => 'rider',
+        ]);
+
+        $mechanic = Mechanic::factory()
+            ->verified()
+            ->create([
+                'user_id' => $mechanicUser->id,
+            ]);
+
+        $motorcycle = UserMotorcycle::factory()->create([
+            'user_id' => $rider->id,
+        ]);
+
+        $consultation = Consultation::factory()->create([
+            'user_id' => $rider->id,
+            'mechanic_id' => $mechanic->id,
+            'user_motorcycle_id' => $motorcycle->id,
+            'status' => 'ongoing',
+            'payment_status' => 'pending',
+        ]);
+
+        $this->assertSame('rider', $mechanicUser->role);
+
+        $this->actingAs($mechanicUser, 'sanctum')
+            ->postJson('/api/maintenance-logs', [
+                'consultation_id' => $consultation->id,
+                'service_type' => 'Oil Change',
+                'description' => 'Changed engine oil',
+                'odometer_reading' => 15000,
+                'cost' => 450.50,
+            ])
+            ->assertCreated()
+            ->assertJsonPath('log.consultation_id', $consultation->id)
+            ->assertJsonPath('consultation.status', 'ongoing');
+
+        $this->assertDatabaseHas('maintenance_logs', [
+            'consultation_id' => $consultation->id,
+            'user_motorcycle_id' => $motorcycle->id,
+            'mechanic_id' => $mechanic->id,
+            'service_type' => 'Oil Change',
+        ]);
+    }
     public function test_consultation_can_have_multiple_maintenance_logs(): void
     {
         $rider = User::factory()->create();
@@ -655,4 +702,5 @@ class MaintenanceLogTest extends TestCase
             ->getJson("/api/maintenance-logs/{$log->id}")
             ->assertOk();
     }
+
 }

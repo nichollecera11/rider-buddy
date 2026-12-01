@@ -77,13 +77,7 @@ class MaintenanceLogController extends Controller
             $mechanic = $user->mechanic;
 
             // Confirm that the account and mechanic profile are eligible.
-            if (
-                !$user->isMechanic() ||
-                !$mechanic ||
-                !$mechanic->is_verified ||
-                !$user->is_active ||
-                $user->is_banned
-            ) {
+            if (!$user->canUseMechanicMode()) {
                 return response()->json([
                     'message' => 'Your account is not authorized to create maintenance records.'
                 ], 403);

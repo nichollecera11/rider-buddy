@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
+use App\Models\PersonalMaintenanceEntry;
 
 class User extends Authenticatable
 {
@@ -69,6 +70,13 @@ class User extends Authenticatable
     {
         return $this->role === 'mechanic';
     }
+    public function canUseMechanicMode(): bool
+    {
+        return $this->is_active
+            && !$this->is_banned
+            && $this->mechanic !== null
+            && $this->mechanic->is_verified;
+    }
     public function seller()
     {
         return $this->hasOne(Seller::class);
@@ -81,6 +89,8 @@ class User extends Authenticatable
     {
         return $this->hasMany(UserMotorcycle::class);
     }
-
-
+    public function personalMaintenanceEntries()
+    {
+        return $this->hasMany(PersonalMaintenanceEntry::class);
+    }
 }
