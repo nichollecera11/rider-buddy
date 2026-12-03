@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Auth\Access\AuthorizationException;
 use App\Http\Requests\UpdateConsultationLocationRequest;
+use Illuminate\Validation\ValidationException;
 
 
 
@@ -30,19 +31,14 @@ class ConsultationController extends Controller
             // 1. Base Query with Eager Loading (Walay Transaction kay Read-only ni)
             $query = Consultation::with([
                 'user:id,name',
-                'mechanic:id,user_id,name,shop_name,specialization',
+                'mechanic:id,user_id,name,shop_name,address,specialization,contact_number,diagnostic_fee_base,rating',
                 'mechanic.user:id,name',
-                'motorcycle',
+                'motorcycle.brand',
                 'media',
             ]);
 
-            // 2. Role Filtering
-            if ($user->mechanic) {
-                $query->where('mechanic_id', $user->mechanic->id);
-            } else {
-                $query->where('user_id', $user->id);
-            }
-
+            // Rider Mode: only return consultations created by this user.
+            $query->where('user_id', $user->id);
             // 3. Proper Filters
             // Filter by Status (e.g., ?status=pending)
             $query->when($request->status, function ($q, $status) {
@@ -134,12 +130,25 @@ class ConsultationController extends Controller
 
                 $mechanic = Mechanic::query()
                     ->where('is_verified', true)
+                    ->where('verification_status', 'approved')
                     ->where('is_available', true)
                     ->whereHas('user', function ($query) {
                         $query->where('is_active', true)
                             ->where('is_banned', false);
                     })
                     ->find($request->input('mechanic_id'));
+
+                if (!$mechanic) {
+                    return [
+                        'ineligible_mechanic' => true,
+                    ];
+                }
+
+                if ((int) $mechanic->user_id === $userId) {
+                    return [
+                        'self_booking' => true,
+                    ];
+                }
 
                 if (!$mechanic) {
                     return [
@@ -182,6 +191,14 @@ class ConsultationController extends Controller
                     'message' => 'This mechanic is not verified or is currently unavailable.',
                 ], 422);
             }
+            if ($result['self_booking'] ?? false) {
+                return response()->json([
+                    'message' => 'You cannot book your own mechanic profile.',
+                    'errors' => [
+                        'mechanic_id' => ['You cannot book your own mechanic profile.'],
+                    ],
+                ], 422);
+            }
 
             $consultation = $result['consultation'];
 
@@ -216,12 +233,27 @@ class ConsultationController extends Controller
      */
     public function show(Consultation $consultation)
     {
-
-
         $this->authorize('view', $consultation);
 
         try {
-            $consultation->load(['user:id,name', 'mechanic.user:id,name', 'motorcycle', 'media']);
+            $consultation->loadMissing('mechanic');
+            $isAssignedMechanic = $consultation->mechanic
+                && (int) $consultation->mechanic->user_id === (int) auth()->id();
+
+            $consultation->load([
+                'user:id,name',
+                'mechanic.user:id,name',
+                'motorcycle.brand:id,name',
+                'media',
+                'diagnosticReport' => function ($query) use ($isAssignedMechanic) {
+                    // Riders only see issued reports; the assigned mechanic sees drafts too.
+                    if (!$isAssignedMechanic) {
+                        $query->where('status', 'issued');
+                    }
+                },
+                'maintenanceLogs' => fn($query) => $query->latest(),
+            ]);
+
             if ($consultation->user_id === auth()->id()) {
                 $consultation->makeVisible('verification_otp');
             }
@@ -234,7 +266,7 @@ class ConsultationController extends Controller
             Log::error("Consultation Show Error [ID: {$consultation->id}]: " . $e->getMessage());
             return response()->json([
                 'message' => 'Failed to retrieve Consultation',
-                'error' => env('APP_DEBUG') ? $e->getMessage() : ' Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
             ], 500);
         }
     }
@@ -258,8 +290,13 @@ class ConsultationController extends Controller
 
                 // Completed consultations are permanently read-only.
                 if ($lockedConsultation->status === 'completed') {
-                    throw \Illuminate\Validation\ValidationException::withMessages([
+                    throw ValidationException::withMessages([
                         'status' => 'Completed consultations cannot be modified.',
+                    ]);
+                }
+                if ($lockedConsultation->status === 'cancelled') {
+                    throw ValidationException::withMessages([
+                        'status' => 'Cancelled consultations cannot be modified.',
                     ]);
                 }
 
@@ -284,7 +321,7 @@ class ConsultationController extends Controller
                     // A mechanic can accept only a pending consultation.
                     if ($requestedStatus === 'accepted') {
                         if ($lockedConsultation->status !== 'pending') {
-                            throw \Illuminate\Validation\ValidationException::withMessages([
+                            throw ValidationException::withMessages([
                                 'status' => 'Only pending consultations can be accepted.',
                             ]);
                         }
@@ -292,7 +329,7 @@ class ConsultationController extends Controller
 
                     // Service can only start after rider-confirmed QR arrival.
                     elseif ($requestedStatus === 'ongoing') {
-                        throw \Illuminate\Validation\ValidationException::withMessages([
+                        throw ValidationException::withMessages([
                             'status' => 'Service can only start after the rider confirms QR arrival verification.',
                         ]);
                     }
@@ -314,7 +351,7 @@ class ConsultationController extends Controller
                 'data' => $updatedConsultation,
             ], 200);
 
-        } catch (\Illuminate\Validation\ValidationException $e) {
+        } catch (ValidationException $e) {
             throw $e;
 
         } catch (\Throwable $e) {
@@ -411,7 +448,7 @@ class ConsultationController extends Controller
 
             return response()->json([
                 'message' => 'Failed to Cancel Consultation',
-                'error' => env('APP_DEBUG') ? $e->getMessage() : 'Server Error',
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
             ], 500);
         }
     }
@@ -545,6 +582,14 @@ class ConsultationController extends Controller
                 $user = $request->user();
                 $mechanic = $user->mechanic;
 
+                if (!$user->canUseMechanicMode()) {
+                    return [
+                        'completed' => false,
+                        'status' => 403,
+                        'message' => 'Your account is not authorized to complete consultations.',
+                    ];
+                }
+
                 // Confirm that the mechanic account is eligible.
                 if (
                     !$user->is_active ||
@@ -639,20 +684,20 @@ class ConsultationController extends Controller
 
             return response()->json([
                 'message' => 'Failed to complete consultation.',
-                'error' => env('APP_DEBUG') ? $e->getMessage() : 'Server Error',
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
             ], 500);
         }
     }
 
 
-    public function mechanicRequests()
+    public function mechanicRequests(Request $request)
     {
         try {
-            $user = auth()->user();
+            $user = $request->user();
 
             if (!$user->canUseMechanicMode()) {
                 return response()->json([
-                    'message' => 'Unauthorized, You are not eligible to use Mechanic Mode.'
+                    'message' => 'Unauthorized, You are not eligible to use Mechanic Mode.',
                 ], 403);
             }
 
@@ -660,19 +705,76 @@ class ConsultationController extends Controller
 
             $consultations = Consultation::where('mechanic_id', $mechanic->id)
                 ->with(['user:id,name', 'motorcycle.brand', 'media'])
-                ->latest()->get();
+                ->when($request->status, fn($q, $status) => $q->where('status', $status))
+                ->when($request->type, fn($q, $type) => $q->where('consultation_type', $type))
+                ->latest()
+                ->get();
 
             return response()->json([
                 'message' => 'Mechanic Job Board Retrieved',
                 'count' => $consultations->count(),
-                'data' => $consultations
-            ]);
+                'data' => $consultations,
+            ], 200);
         } catch (Exception $e) {
-            Log::error(" Mechanic Index Error: " . $e->getMessage());
+            Log::error('Mechanic Requests Error: ' . $e->getMessage());
             return response()->json([
                 'status' => 'error',
                 'message' => 'Server Error, Please come back later',
-                'error' => env('APP_DEBUG') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
+            ], 500);
+        }
+    }
+
+    public function mechanicDashboard(Request $request)
+    {
+        try {
+            $user = $request->user();
+            $mechanic = $user->mechanic;
+
+            $statusCounts = Consultation::where('mechanic_id', $mechanic->id)
+                ->selectRaw('status, COUNT(*) as total')
+                ->groupBy('status')
+                ->pluck('total', 'status');
+
+            $completedToday = Consultation::where('mechanic_id', $mechanic->id)
+                ->where('status', 'completed')
+                ->whereDate('updated_at', today())
+                ->count();
+
+            $activeConsultation = Consultation::where('mechanic_id', $mechanic->id)
+                ->whereIn('status', ['accepted', 'ongoing'])
+                ->with(['user:id,name', 'motorcycle.brand', 'media'])
+                ->latest('updated_at')
+                ->first();
+
+            return response()->json([
+                'status' => 'success',
+                'data' => [
+                    'mechanic' => [
+                        'id' => $mechanic->id,
+                        'shop_name' => $mechanic->shop_name,
+                        'is_available' => (bool) $mechanic->is_available,
+                        'verification_status' => $mechanic->verification_status,
+                        'rating' => (float) ($mechanic->rating ?? 0),
+                        'latitude' => $mechanic->latitude,
+                        'longitude' => $mechanic->longitude,
+                    ],
+                    'counts' => [
+                        'pending' => (int) ($statusCounts['pending'] ?? 0),
+                        'accepted' => (int) ($statusCounts['accepted'] ?? 0),
+                        'ongoing' => (int) ($statusCounts['ongoing'] ?? 0),
+                        'completed_today' => $completedToday,
+                        'total_completed' => (int) ($statusCounts['completed'] ?? 0),
+                    ],
+                    'active_consultation' => $activeConsultation,
+                ],
+            ], 200);
+        } catch (Exception $e) {
+            Log::error('Mechanic Dashboard Error: ' . $e->getMessage());
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Failed to load mechanic dashboard.',
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
             ], 500);
         }
     }

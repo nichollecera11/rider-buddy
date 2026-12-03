@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\StoreMechanicRequest;
+use App\Http\Requests\UpdateMechanicAvailabilityRequest;
 use App\Http\Requests\UpdateMechanicRequest;
+use App\Http\Requests\VerifyMechanicRequest;
 use App\Models\Consultation;
 use App\Models\Mechanic;
 use Exception;
@@ -12,9 +14,22 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use App\Http\Requests\SendMechanicOtpRequest;
+use App\Http\Requests\VerifyMechanicOtpRequest;
+use App\Models\MechanicMedia;
+use App\Services\MechanicPhoneOtpService;
 
 class MechanicController extends Controller
 {
+    private const MEDIA_UPLOADS = [
+        'image' => ['collection' => 'profile', 'disk' => 'public', 'dir' => 'mechanics/profiles'],
+        'shop_photo' => ['collection' => 'shop_photo', 'disk' => 'public', 'dir' => 'mechanics/shops'],
+        'gov_id_front' => ['collection' => 'gov_id_front', 'disk' => 'private', 'dir' => 'mechanic_docs'],
+        'gov_id_back' => ['collection' => 'gov_id_back', 'disk' => 'private', 'dir' => 'mechanic_docs'],
+        'selfie_with_id' => ['collection' => 'selfie_with_id', 'disk' => 'private', 'dir' => 'mechanic_docs'],
+        'mechanic_certificate' => ['collection' => 'mechanic_certificate', 'disk' => 'private', 'dir' => 'mechanic_docs'],
+        'nbi_clearance' => ['collection' => 'nbi_clearance', 'disk' => 'private', 'dir' => 'mechanic_docs'],
+    ];
     // Public route: no login, so never call auth()->user()->something here
 
     public function index(Request $request)
@@ -38,12 +53,16 @@ class MechanicController extends Controller
         try {
             $query = Mechanic::query()
                 ->where('is_verified', true)
+                ->where('verification_status', 'approved')
                 ->where('is_available', true)
                 ->whereHas('user', function ($userQuery) {
                     $userQuery->where('is_active', true)
                         ->where('is_banned', false);
                 })
-                ->with(['user:id,name', 'media']);
+                ->with([
+                    'user:id,name',
+                    'media' => fn($q) => $q->whereIn('collection', MechanicMedia::PUBLIC_COLLECTIONS),
+                ]);
 
             $hasLocation = isset($validated['lat'], $validated['lng']);
 
@@ -163,9 +182,11 @@ class MechanicController extends Controller
             }
 
             $mechanics = $query->paginate(10)
-                ->through(fn($mechanic) => $mechanic->makeHidden(
-                    'emergency_contact'
-                ));
+                ->through(fn($mechanic) => $mechanic->makeHidden([
+                    'emergency_contact',
+                    'gov_id_type',
+                    'phone_verified_at',
+                ]));
 
             return response()->json([
                 'message' => 'Mechanics retrieved successfully',
@@ -185,54 +206,74 @@ class MechanicController extends Controller
     }
 
 
-    public function store(StoreMechanicRequest $request)
+    public function store(StoreMechanicRequest $request, MechanicPhoneOtpService $otpService)
     {
         $this->authorize('create', Mechanic::class);
 
-        $path = null;
+        $uploadedFiles = [];
+        $fileKeys = array_keys(self::MEDIA_UPLOADS);
+        $verifiedAt = $otpService->getVerifiedTimestamp(
+            $request->user()->id,
+            (string) $request->input('contact_number'),
+            $request->input('phone_verification_token')
+        );
 
         DB::beginTransaction();
         try {
-            // Explicit keys come AFTER the spread so they always win
+            $payload = $request->safe()->except([...$fileKeys, 'phone_verification_token']);
+
+            // Explicit keys come AFTER the spread so applicants can never self-verify
             $mechanic = Mechanic::create([
-                ...$request->safe()->except('image'),
+                ...$payload,
                 'user_id' => auth()->id(),
-                'name' => auth()->user()->name,
+                'name' => $request->filled('name')
+                    ? $request->string('name')->toString()
+                    : auth()->user()->name,
+                'contact_number' => $otpService->normalizePhone($payload['contact_number']),
+                'phone_verified_at' => $verifiedAt ?? now(),
+                'is_verified' => false,
+                'verification_status' => 'pending',
                 'is_available' => $request->boolean('is_available', true),
                 'is_24_7' => $request->boolean('is_24_7'),
                 'offers_towing' => $request->boolean('offers_towing'),
             ]);
 
-            if ($request->hasFile('image')) {
-                $path = $request->file('image')->store('mechanics/profiles', 'public');
+            foreach (self::MEDIA_UPLOADS as $field => $config) {
+                if (!$request->hasFile($field)) {
+                    continue;
+                }
+
+                $path = $request->file($field)->store($config['dir'], $config['disk']);
+                $uploadedFiles[] = ['disk' => $config['disk'], 'path' => $path];
+
                 $mechanic->media()->create([
                     'file_path' => $path,
                     'file_type' => 'image',
-                    'collection' => 'profile',
+                    'collection' => $config['collection'],
                 ]);
             }
 
             DB::commit();
+            $otpService->clearVerification($request->user()->id);
 
             return response()->json([
-                'message' => 'Mechanic profile created successfully',
-                'data' => $mechanic->load('media')
+                'message' => 'Mechanic application submitted for verification.',
+                'data' => $mechanic->fresh()->load('media'),
             ], 201);
 
         } catch (UniqueConstraintViolationException $e) {
-            // mechanics.user_id is unique, so a second profile is rejected by the database itself
             DB::rollBack();
-            $this->deleteFiles($path ? [$path] : []);
+            $this->deleteDiskFiles($uploadedFiles);
             return response()->json([
-                'message' => 'You already have a mechanic profile.'
+                'message' => 'You already have a mechanic profile.',
             ], 422);
         } catch (Exception $e) {
             DB::rollBack();
-            $this->deleteFiles($path ? [$path] : []);
+            $this->deleteDiskFiles($uploadedFiles);
             Log::error("Mechanic Store Error: " . $e->getMessage());
             return response()->json([
                 'message' => 'Error creating mechanic profile',
-                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
             ], 500);
         }
     }
@@ -253,8 +294,6 @@ class MechanicController extends Controller
                 ], 404);
             }
 
-            $mechanic->makeHidden('emergency_contact');
-
             return response()->json([
                 'message' => 'Mechanic profile retrieved successfully',
                 'data' => $mechanic,
@@ -265,9 +304,7 @@ class MechanicController extends Controller
 
             return response()->json([
                 'message' => 'Failed to retrieve mechanic profile',
-                'error' => config('app.debug')
-                    ? $e->getMessage()
-                    : 'Server Error',
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
             ], 500);
         }
     }
@@ -279,22 +316,21 @@ class MechanicController extends Controller
         try {
             $mechanic->load('user');
 
-            // Only eligible mechanics can be viewed publicly.
+            // Only eligible and available mechanics can be viewed publicly.
             if (
-                !$mechanic->is_verified ||
                 !$mechanic->is_available ||
                 !$mechanic->user ||
-                !$mechanic->user->isMechanic() ||
-                !$mechanic->user->is_active ||
-                $mechanic->user->is_banned
+                !$mechanic->user->canUseMechanicMode()
             ) {
                 return response()->json([
                     'message' => 'Mechanic not found or currently unavailable.'
                 ], 404);
             }
 
-            $mechanic->load(['user:id,name', 'media'])
-                ->makeHidden('emergency_contact');
+            $mechanic->load([
+                'user:id,name',
+                'media' => fn($q) => $q->whereIn('collection', MechanicMedia::PUBLIC_COLLECTIONS),
+            ])->makeHidden(['emergency_contact', 'gov_id_type', 'phone_verified_at']);
 
             return response()->json([
                 'message' => 'Mechanic retrieved successfully',
@@ -313,47 +349,118 @@ class MechanicController extends Controller
     {
         $this->authorize('update', $mechanic);
 
-        $newPath = null;
-        $oldPath = null;
+        $newUploadedFiles = [];
+        $replacedOldFiles = [];
+        $fileKeys = array_keys(self::MEDIA_UPLOADS);
 
         DB::beginTransaction();
         try {
-            // safe() returns ONLY the validated fields, so is_verified / rating / user_id can never be set here
-            $mechanic->update($request->safe()->except('image'));
+            $updates = $request->safe()->except($fileKeys);
 
-            if ($request->hasFile('image')) {
-                $newPath = $request->file('image')->store('mechanics/profiles', 'public');
+            // If a rejected applicant edits their profile/docs, move them back to pending review
+            if ($mechanic->isRejected()) {
+                $updates['is_verified'] = false;
+                $updates['verification_status'] = 'pending';
+                $updates['rejection_reason'] = null;
+                $updates['verified_by'] = null;
+                $updates['verified_at'] = null;
+            }
 
-                $profile = $mechanic->media()->where('collection', 'profile')->first();
-                if ($profile) {
-                    $oldPath = $profile->file_path;
-                    $profile->update(['file_path' => $newPath]);
+            $mechanic->update($updates);
+
+            foreach (self::MEDIA_UPLOADS as $field => $config) {
+                if (!$request->hasFile($field)) {
+                    continue;
+                }
+
+                $newPath = $request->file($field)->store($config['dir'], $config['disk']);
+                $newUploadedFiles[] = ['disk' => $config['disk'], 'path' => $newPath];
+
+                $existing = $mechanic->media()
+                    ->where('collection', $config['collection'])
+                    ->first();
+
+                if ($existing) {
+                    $replacedOldFiles[] = [
+                        'disk' => $existing->disk(),
+                        'path' => $existing->file_path,
+                    ];
+                    $existing->update(['file_path' => $newPath]);
                 } else {
                     $mechanic->media()->create([
                         'file_path' => $newPath,
                         'file_type' => 'image',
-                        'collection' => 'profile',
+                        'collection' => $config['collection'],
                     ]);
                 }
             }
 
             DB::commit();
-
-            // The old file is deleted only AFTER the commit succeeds
-            $this->deleteFiles($oldPath ? [$oldPath] : []);
+            $this->deleteDiskFiles($replacedOldFiles);
 
             return response()->json([
                 'message' => 'Mechanic profile updated successfully',
-                'data' => $mechanic->load('media')
+                'data' => $mechanic->fresh()->load('media'),
             ], 200);
 
         } catch (Exception $e) {
             DB::rollBack();
-            $this->deleteFiles($newPath ? [$newPath] : []);
+            $this->deleteDiskFiles($newUploadedFiles);
             Log::error("Mechanic Update Error: " . $e->getMessage());
             return response()->json([
                 'message' => 'Failed to update mechanic profile',
-                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
+            ], 500);
+        }
+    }
+    /**
+     * Verified Mechanic Mode: Toggle online/offline status (and optionally refresh GPS).
+     */
+    public function toggleAvailability(UpdateMechanicAvailabilityRequest $request)
+    {
+        $mechanic = $request->user()->mechanic;
+
+        if (!$mechanic) {
+            return response()->json([
+                'message' => 'Mechanic profile not found.',
+            ], 404);
+        }
+
+        $this->authorize('update', $mechanic);
+
+        try {
+            $fields = $request->validated();
+
+            $nextAvailability = array_key_exists('is_available', $fields)
+                ? (bool) $fields['is_available']
+                : !$mechanic->is_available;
+
+            $updates = ['is_available' => $nextAvailability];
+
+            if (isset($fields['latitude'], $fields['longitude'])) {
+                $updates['latitude'] = $fields['latitude'];
+                $updates['longitude'] = $fields['longitude'];
+            }
+
+            $mechanic->update($updates);
+
+            return response()->json([
+                'message' => $nextAvailability
+                    ? 'You are now online and visible to riders.'
+                    : 'You are now offline.',
+                'data' => [
+                    'id' => $mechanic->id,
+                    'is_available' => (bool) $mechanic->is_available,
+                    'latitude' => $mechanic->latitude,
+                    'longitude' => $mechanic->longitude,
+                ],
+            ], 200);
+
+        } catch (Exception $e) {
+            Log::error("Mechanic Availability Toggle Error [ID: {$mechanic->id}]: " . $e->getMessage());
+            return response()->json([
+                'message' => 'Failed to update availability status.',
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
             ], 500);
         }
     }
@@ -362,26 +469,30 @@ class MechanicController extends Controller
     {
         $this->authorize('delete', $mechanic);
 
-        // Consultations (including cancelled ones, which are soft-deleted) point at this mechanic.
-        // Deleting would erase the trust history, so we refuse.
         if (Consultation::withTrashed()->where('mechanic_id', $mechanic->id)->exists()) {
             return response()->json([
-                'message' => 'This mechanic has consultation history and cannot be deleted'
+                'message' => 'This mechanic has consultation history and cannot be deleted',
             ], 409);
         }
 
         DB::beginTransaction();
         try {
-            $paths = $mechanic->media()->pluck('file_path')->all();
+            $filesToDelete = $mechanic->media()
+                ->get()
+                ->map(fn(MechanicMedia $media) => [
+                    'disk' => $media->disk(),
+                    'path' => $media->file_path,
+                ])
+                ->all();
 
             $mechanic->media()->delete();
             $mechanic->delete();
 
             DB::commit();
-            $this->deleteFiles($paths);
+            $this->deleteDiskFiles($filesToDelete);
 
             return response()->json([
-                'message' => 'Mechanic profile deleted successfully'
+                'message' => 'Mechanic profile deleted successfully',
             ], 200);
 
         } catch (Exception $e) {
@@ -389,31 +500,147 @@ class MechanicController extends Controller
             Log::error("Mechanic Delete Error [ID: {$mechanic->id}]: " . $e->getMessage());
             return response()->json([
                 'message' => 'Delete mechanic profile failed',
-                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
             ], 500);
         }
     }
 
     // Admin only: the route sits inside the admin group, and the Policy is the second lock
-    public function verify(Mechanic $mechanic)
+    // Admin only: route middleware + Policy + state guard
+    public function verify(VerifyMechanicRequest $request, Mechanic $mechanic)
     {
         $this->authorize('verify', $mechanic);
 
+        if (!$mechanic->isPending()) {
+            return response()->json([
+                'message' => "This mechanic profile was already {$mechanic->verification_status}.",
+            ], 409);
+        }
+
+        $fields = $request->validated();
+        $isApproved = $fields['status'] === 'approved';
+
+        if ($isApproved && $mechanic->user?->is_banned) {
+            return response()->json([
+                'message' => 'Cannot approve a mechanic profile belonging to a banned user.',
+            ], 422);
+        }
+
         try {
-            $mechanic->is_verified = true;
-            $mechanic->save();
+            $mechanic->update([
+                'is_verified' => $isApproved,
+                'verification_status' => $fields['status'],
+                'rejection_reason' => $isApproved ? null : $fields['rejection_reason'],
+                'verified_by' => auth()->id(),
+                'verified_at' => now(),
+            ]);
 
             return response()->json([
-                'message' => "Mechanic {$mechanic->name} is now verified",
-                'data' => $mechanic
+                'message' => "Mechanic {$mechanic->name} verification status updated to {$fields['status']}.",
+                'data' => $mechanic->fresh(),
             ], 200);
+
         } catch (Exception $e) {
             Log::error("Mechanic Verify Error [ID: {$mechanic->id}]: " . $e->getMessage());
             return response()->json([
                 'message' => 'Failed to verify mechanic',
-                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
             ], 500);
         }
+    }
+    public function pendingApplications()
+    {
+        $this->authorize('viewPending', Mechanic::class);
+
+        $applications = Mechanic::query()
+            ->where('verification_status', 'pending')
+            ->with(['user:id,name,email', 'media'])
+            ->oldest('id')
+            ->paginate(15);
+
+        return response()->json([
+            'message' => 'Pending mechanic applications retrieved successfully.',
+            'data' => $applications,
+        ], 200);
+    }
+
+    public function showDocument(Mechanic $mechanic, MechanicMedia $media)
+    {
+        $this->authorize('viewDocument', $mechanic);
+
+        if ($media->mechanic_id !== $mechanic->id) {
+            return response()->json([
+                'message' => 'Document not found for this mechanic.',
+            ], 404);
+        }
+
+        $disk = $media->disk();
+
+        if (!Storage::disk($disk)->exists($media->file_path)) {
+            return response()->json([
+                'message' => 'Document file not found.',
+            ], 404);
+        }
+
+        return Storage::disk($disk)->response($media->file_path);
+    }
+
+    private function deleteDiskFiles(array $files): void
+    {
+        foreach ($files as $file) {
+            if (!empty($file['disk']) && !empty($file['path'])) {
+                Storage::disk($file['disk'])->delete($file['path']);
+            }
+        }
+    }
+    public function sendOtp(SendMechanicOtpRequest $request, MechanicPhoneOtpService $otpService)
+    {
+        $this->authorize('create', Mechanic::class);
+
+        $result = $otpService->send(
+            $request->user()->id,
+            $request->validated('contact_number')
+        );
+
+        $data = [
+            'contact_number' => $result['contact_number'],
+            'expires_in' => $result['expires_in'],
+        ];
+
+        if (!app()->isProduction() && config('app.debug')) {
+            $data['debug_otp'] = $result['otp'];
+        }
+
+        return response()->json([
+            'message' => 'Verification code sent to your phone number.',
+            'data' => $data,
+        ], 200);
+    }
+
+    public function verifyOtp(VerifyMechanicOtpRequest $request, MechanicPhoneOtpService $otpService)
+    {
+        $this->authorize('create', Mechanic::class);
+
+        $result = $otpService->verify(
+            $request->user()->id,
+            $request->validated('contact_number'),
+            $request->validated('otp')
+        );
+
+        if (!$result['verified']) {
+            return response()->json([
+                'message' => $result['message'],
+            ], 422);
+        }
+
+        return response()->json([
+            'message' => 'Phone number verified successfully.',
+            'data' => [
+                'contact_number' => $result['contact_number'],
+                'phone_verification_token' => $result['phone_verification_token'],
+                'verified_at' => $result['verified_at'],
+            ],
+        ], 200);
     }
 
     private function deleteFiles(array $paths): void

@@ -41,6 +41,8 @@ class MechanicFactory extends Factory
     {
         return $this->state(fn(array $attributes) => [
             'is_verified' => true,
+            'verification_status' => fn (array $attributes) => ($attributes['is_verified'] ?? false) ? 'approved' : 'pending',
+            'verified_at' => now(),
         ]);
     }
 
@@ -48,6 +50,8 @@ class MechanicFactory extends Factory
     {
         return $this->state(fn(array $attributes) => [
             'is_verified' => false,
+            'verification_status' => fn (array $attributes) => ($attributes['is_verified'] ?? false) ? 'approved' : 'pending',
+            'verified_at' => null,
         ]);
     }
 

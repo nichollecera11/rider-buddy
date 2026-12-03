@@ -1544,4 +1544,59 @@ class ConsultationTest extends TestCase
                 'id' => $consultationTwo->id,
             ]);
     }
+    public function test_rider_consultations_only_returns_consultations_created_by_the_user(): void
+    {
+        // One account has both Rider and Mechanic profiles.
+        $dualProfileUser = User::factory()->create([
+            'role' => 'rider',
+        ]);
+
+        $dualProfileMechanic = Mechanic::factory()
+            ->verified()
+            ->available()
+            ->create([
+                'user_id' => $dualProfileUser->id,
+            ]);
+
+        // Another mechanic will receive the dual-profile user's Rider consultation.
+        $otherMechanic = Mechanic::factory()
+            ->verified()
+            ->available()
+            ->create();
+
+        $ownMotorcycle = UserMotorcycle::factory()->create([
+            'user_id' => $dualProfileUser->id,
+        ]);
+
+        // A different rider owns this motorcycle.
+        $anotherRider = User::factory()->create();
+
+        $anotherMotorcycle = UserMotorcycle::factory()->create([
+            'user_id' => $anotherRider->id,
+        ]);
+
+        // This consultation belongs in the dual-profile user's Rider list.
+        $riderConsultation = Consultation::factory()->create([
+            'user_id' => $dualProfileUser->id,
+            'mechanic_id' => $otherMechanic->id,
+            'user_motorcycle_id' => $ownMotorcycle->id,
+            'status' => 'pending',
+        ]);
+
+        // This consultation belongs in the dual-profile user's Mechanic job list,
+        // not their Rider consultation list.
+        $mechanicConsultation = Consultation::factory()->create([
+            'user_id' => $anotherRider->id,
+            'mechanic_id' => $dualProfileMechanic->id,
+            'user_motorcycle_id' => $anotherMotorcycle->id,
+            'status' => 'pending',
+        ]);
+
+        $response = $this->actingAs($dualProfileUser, 'sanctum')
+            ->getJson('/api/consultations');
+
+        $response->assertOk()
+            ->assertJsonPath('count', 1)
+            ->assertJsonPath('data.0.id', $riderConsultation->id);
+    }
 }
