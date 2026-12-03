@@ -394,6 +394,17 @@ class ConsultationController extends Controller
                     ];
                 }
 
+                // Lock rider cancellation once repair work has been logged on an ongoing job.
+                if (
+                    $lockedConsultation->status === 'ongoing' &&
+                    $lockedConsultation->maintenanceLogs()->exists()
+                ) {
+                    return [
+                        'has_maintenance_logs' => true,
+                        'consultation' => $lockedConsultation,
+                    ];
+                }
+
                 $reason = trim((string) $request->input('reason', ''));
 
                 // Accepted and ongoing cancellations require a reason.
@@ -417,6 +428,12 @@ class ConsultationController extends Controller
                     'consultation' => $lockedConsultation,
                 ];
             });
+
+            if ($result['has_maintenance_logs'] ?? false) {
+                return response()->json([
+                    'message' => 'Cannot cancel an ongoing consultation once maintenance work has been logged.',
+                ], 422);
+            }
 
             if ($result['invalid_reason'] ?? false) {
                 return response()->json([

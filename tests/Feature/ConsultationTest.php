@@ -1599,4 +1599,39 @@ class ConsultationTest extends TestCase
             ->assertJsonPath('count', 1)
             ->assertJsonPath('data.0.id', $riderConsultation->id);
     }
+    public function test_rider_cannot_cancel_ongoing_consultation_once_maintenance_log_exists(): void
+    {
+        $rider = User::factory()->create(['role' => 'rider']);
+        $mechanic = Mechanic::factory()->verified()->create();
+        $motorcycle = UserMotorcycle::factory()->create(['user_id' => $rider->id]);
+
+        $consultation = Consultation::factory()->create([
+            'user_id' => $rider->id,
+            'mechanic_id' => $mechanic->id,
+            'user_motorcycle_id' => $motorcycle->id,
+            'status' => 'ongoing',
+        ]);
+
+        MaintenanceLog::factory()->create([
+            'consultation_id' => $consultation->id,
+            'user_motorcycle_id' => $motorcycle->id,
+            'mechanic_id' => $mechanic->id,
+            'is_verified_by_mechanic' => true,
+        ]);
+
+        $response = $this->actingAs($rider, 'sanctum')
+            ->deleteJson("/api/consultations/{$consultation->id}", [
+                'reason' => 'Decided not to proceed with the roadside repair.',
+            ]);
+
+        $response->assertUnprocessable()
+            ->assertJson([
+                'message' => 'Cannot cancel an ongoing consultation once maintenance work has been logged.',
+            ]);
+
+        $this->assertDatabaseHas('consultations', [
+            'id' => $consultation->id,
+            'status' => 'ongoing',
+        ]);
+    }
 }
