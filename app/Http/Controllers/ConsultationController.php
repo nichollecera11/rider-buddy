@@ -18,6 +18,7 @@ use Illuminate\Validation\ValidationException;
 
 
 
+
 class ConsultationController extends Controller
 {
     /**
@@ -623,6 +624,7 @@ class ConsultationController extends Controller
 
                 // Prevent duplicate or invalid completion.
                 if ($lockedConsultation->status === 'completed') {
+                    app(\App\Services\MechanicWalletService::class)->deductConsultationCommission($consultation);
                     return [
                         'completed' => false,
                         'status' => 409,
@@ -669,7 +671,11 @@ class ConsultationController extends Controller
                 // Complete the service without changing payment status.
                 $lockedConsultation->update([
                     'status' => 'completed',
+                    'completed_at' => now(),
                 ]);
+
+                app(\App\Services\MechanicWalletService::class)
+                    ->deductConsultationCommission($lockedConsultation);
 
                 return [
                     'completed' => true,

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+
 use App\Http\Requests\StoreMechanicRequest;
 use App\Http\Requests\UpdateMechanicAvailabilityRequest;
 use App\Http\Requests\UpdateMechanicRequest;
@@ -9,6 +10,7 @@ use App\Http\Requests\VerifyMechanicRequest;
 use App\Models\Consultation;
 use App\Models\Mechanic;
 use Exception;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -441,6 +443,16 @@ class MechanicController extends Controller
                 $updates['latitude'] = $fields['latitude'];
                 $updates['longitude'] = $fields['longitude'];
             }
+            if ($nextAvailability) {
+                $wallet = app(\App\Services\MechanicWalletService::class)->getOrCreateWallet($mechanic);
+                if (!$wallet->hasSufficientBalance()) {
+                    return response()->json([
+                        'status' => 'error',
+                        'error_code' => 'INSUFFICIENT_WALLET_BALANCE',
+                        'message' => 'You need at least ₱50.00 in service credits to go online. Please top up via GCash.',
+                    ], 422);
+                }
+            }
 
             $mechanic->update($updates);
 
@@ -582,7 +594,11 @@ class MechanicController extends Controller
             ], 404);
         }
 
-        return Storage::disk($disk)->response($media->file_path);
+        /** @var FilesystemAdapter $storage */
+        $storage = Storage::disk($disk);
+        abort_unless($storage->exists($media->file_path), 404);
+
+        return $storage->response($media->file_path);
     }
 
     private function deleteDiskFiles(array $files): void

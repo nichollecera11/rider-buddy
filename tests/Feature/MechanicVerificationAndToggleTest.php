@@ -7,6 +7,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 use Tests\Concerns\WithMechanicKycPayload;
+use App\Models\MechanicWallet;
 
 class MechanicVerificationAndToggleTest extends TestCase
 {
@@ -127,6 +128,10 @@ class MechanicVerificationAndToggleTest extends TestCase
             ])
             ->assertOk()
             ->assertJsonPath('data.is_available', false);
+        MechanicWallet::create([
+            'mechanic_id' => $mechanic->id,
+            'balance' => 200.00,
+        ]);
 
         // Go back online with fresh GPS coordinates
         $this->actingAs($user, 'sanctum')

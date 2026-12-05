@@ -181,4 +181,13 @@ class Mechanic extends Model
         return $this->hasMany(MechanicMedia::class)
             ->whereIn('collection', MechanicMedia::PRIVATE_COLLECTIONS);
     }
+    public function wallet()
+    {
+        return $this->hasOne(MechanicWallet::class);
+    }
+
+    public function topupRequests()
+    {
+        return $this->hasMany(WalletTopupRequest::class)->latest();
+    }
 }

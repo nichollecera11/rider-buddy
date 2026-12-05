@@ -75,30 +75,43 @@ class UserMotorcycleController extends Controller
      */
     public function store(StoreUserMotorcycleRequest $request)
     {
-
         $this->authorize('create', UserMotorcycle::class);
 
         DB::beginTransaction();
         try {
             $fields = $request->validated();
-            $fields['user_id'] = auth()->id();
-            if ($request->is_main) {
-                UserMotorcycle::where('user_id', auth()->id())->update(['is_main' => false]);
+            $user = $request->user();
+
+            $hasExistingBikes = $user->motorcycles()
+                ->where('is_active', true)
+                ->exists();
+
+            $shouldBeMain = !$hasExistingBikes || (bool) ($fields['is_main'] ?? false);
+
+            if ($shouldBeMain) {
+                $user->motorcycles()->update(['is_main' => false]);
             }
-            $motorcycle = UserMotorcycle::create($fields);
+
+            $motorcycle = $user->motorcycles()->create([
+                ...$fields,
+                'is_active' => true,
+                'is_main' => $shouldBeMain,
+            ]);
+
+            $motorcycle->refresh();
             DB::commit();
 
             return response()->json([
                 'message' => 'Motorcycle added to garage successfully',
-                'data' => $motorcycle->load('brand')
+                'data' => $motorcycle->load('brand'),
             ], 201);
-
         } catch (Exception $e) {
             DB::rollBack();
             Log::error("UserMotorcycle Store Error: " . $e->getMessage());
+
             return response()->json([
                 'message' => 'Failed to add Motorcycle',
-                'error' => env('APP_DEBUG') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
             ], 500);
         }
     }

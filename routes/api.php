@@ -19,6 +19,7 @@ use App\Http\Controllers\ReviewController;
 use App\Http\Controllers\SellerController;
 use App\Http\Controllers\UserMotorcycleController;
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\MechanicWalletController;
 
 /*
 |--------------------------------------------------------------------------
@@ -47,7 +48,7 @@ Route::middleware(['auth:sanctum', 'not.banned'])->group(function () {
     Route::get('/me', [AuthController::class, 'me']);
     Route::post('/logout', [AuthController::class, 'logout']);
 
-    // --- Mechanic Onboarding & Profile Management ---
+    
     // --- Mechanic Onboarding & Profile Management ---
     Route::post('/mechanic/apply/otp/send', [MechanicController::class, 'sendOtp'])
         ->middleware('throttle:20,1');
@@ -58,8 +59,7 @@ Route::middleware(['auth:sanctum', 'not.banned'])->group(function () {
     Route::get('/mechanic/profile', [MechanicController::class, 'myProfile']);
     Route::get('/mechanic-profile', [MechanicController::class, 'myProfile']); // Legacy alias
     Route::apiResource('mechanics', MechanicController::class)->except(['index', 'show']);
-
-    // --- Verified Mechanic Workspace (Requires Approved Mechanic Profile) ---
+    
     // --- Verified Mechanic Workspace (Requires Approved Mechanic Profile) ---
     Route::middleware('verified.mechanic')->group(function () {
         Route::prefix('mechanic')->group(function () {
@@ -72,6 +72,12 @@ Route::middleware(['auth:sanctum', 'not.banned'])->group(function () {
         Route::post('consultations/{consultation}/qr-challenge/scan', [ConsultationQrController::class, 'scan']);
         Route::post('consultations/{consultation}/complete', [ConsultationController::class, 'complete']);
     });
+
+    //GOD MODE//
+    Route::middleware('verified.mechanic')->prefix('mechanic')->group(function () {
+    Route::get('wallet', [MechanicWalletController::class, 'show']);
+    Route::post('wallet/topup', [MechanicWalletController::class, 'submitTopup']);
+});
 
     // --- Rider Garage & LTO Compliance ---
     Route::get('user-motorcycles/archived', [UserMotorcycleController::class, 'archived']);

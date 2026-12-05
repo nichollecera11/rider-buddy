@@ -7,9 +7,12 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
+use Filament\Models\Contracts\FilamentUser;
+use Filament\Panel;
 use App\Models\PersonalMaintenanceEntry;
 
-class User extends Authenticatable
+
+class User extends Authenticatable implements FilamentUser
 {
     use HasApiTokens, HasFactory, Notifiable;
 
@@ -48,6 +51,12 @@ class User extends Authenticatable
             'is_banned' => 'boolean',
         ];
     }
+
+    public function canAccessPanel(Panel $panel): bool
+    {
+        return $this->isAdmin() && (bool) $this->is_active && !(bool) $this->is_banned;
+    }
+    
     // app/Models/User.php
 
     public function isAdmin(): bool
