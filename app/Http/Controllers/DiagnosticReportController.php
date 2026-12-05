@@ -78,9 +78,15 @@ class DiagnosticReportController extends Controller
      */
     public function store(StoreDiagnosticReportRequest $request, Consultation $consultation)
     {
-        if (!$consultation->isAssignedMechanic(auth()->user())) {
+
+        $user = auth()->user();
+
+        if (
+            !$user->canUseMechanicMode()
+            || !$consultation->isAssignedMechanic($user)
+        ) {
             return response()->json([
-                'message' => 'Unauthorized, Only the assigned Mechanic can issue this report'
+                'message' => 'Unauthorized to create diagnostic report for this consultation.'
             ], 403);
         }
         if ($consultation->diagnosticReport()->exists()) {

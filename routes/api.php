@@ -1,102 +1,140 @@
 <?php
 
-
-use App\Http\Controllers\BrandController;
-use App\Http\Controllers\CategoryController;
-use App\Http\Controllers\MechanicController;
-use App\Http\Controllers\ReviewController;
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Route;
-use App\Http\Controllers\MotorcycleController;
-use App\Http\Controllers\PartController;
-use App\Http\Controllers\SellerController;
-use App\Http\Controllers\AuthController;
 use App\Http\Controllers\Admin\AdminDashboardController;
 use App\Http\Controllers\Admin\UserController;
+use App\Http\Controllers\AuthController;
+use App\Http\Controllers\BrandController;
+use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\ConsultationController;
-use App\Http\Controllers\UserMotorcycleController;
 use App\Http\Controllers\ConsultationMediaController;
-use App\Http\Controllers\LTOComplianceController;
+use App\Http\Controllers\ConsultationQrController;
 use App\Http\Controllers\DiagnosticReportController;
+use App\Http\Controllers\LTOComplianceController;
 use App\Http\Controllers\MaintenanceLogController;
+use App\Http\Controllers\MechanicController;
+use App\Http\Controllers\MotorcycleController;
+use App\Http\Controllers\PartController;
+use App\Http\Controllers\PersonalMaintenanceEntryController;
+use App\Http\Controllers\ReviewController;
+use App\Http\Controllers\SellerController;
+use App\Http\Controllers\UserMotorcycleController;
+use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\MechanicWalletController;
 
-
-
-/*  
-Route::get('/user', function (Request $request) {
-    return $request->user();
-})->middleware('auth:sanctum'); */
-// --- Public Routes (Walay Login) ---
+/*
+|--------------------------------------------------------------------------
+| 1. Public Routes (No Authentication Required)
+|--------------------------------------------------------------------------
+*/
 Route::post('/register', [AuthController::class, 'register']);
 Route::post('/login', [AuthController::class, 'login']);
 
-// Mao ni ang "Clean Way" para sa mga listahan nga pwedeng makita sa tanan
 Route::apiResource('motorcycles', MotorcycleController::class)->only(['index', 'show']);
 Route::apiResource('parts', PartController::class)->only(['index', 'show']);
 Route::apiResource('mechanics', MechanicController::class)->only(['index', 'show']);
 Route::apiResource('sellers', SellerController::class)->only(['index', 'show']);
 Route::apiResource('categories', CategoryController::class)->only(['index']);
 Route::apiResource('brands', BrandController::class)->only(['index']);
-Route::apiResource('reviews', controller: ReviewController::class)->only(['index', 'show']);
+Route::apiResource('reviews', ReviewController::class)->only(['index', 'show']);
 
-// --- Protected Routes (Kinahanglan Login) ---
-// 'not.banned' goes AFTER 'auth:sanctum' because it needs to know who the user is.
-// A middleware only protects the routes written INSIDE its group.
-Route::group(['middleware' => ['auth:sanctum', 'not.banned']], function () {
+/*
+|--------------------------------------------------------------------------
+| 2. Authenticated & Non-Banned User Routes
+|--------------------------------------------------------------------------
+*/
+Route::middleware(['auth:sanctum', 'not.banned'])->group(function () {
 
+    // --- Identity & Workspace Mode Bootstrap ---
+    Route::get('/me', [AuthController::class, 'me']);
     Route::post('/logout', [AuthController::class, 'logout']);
 
-    // Ang apiResource automatic na maghimo sa store, update (PUT/PATCH), ug destroy
-    // Route::apiResource('motorcycles', MotorcycleController::class)->except(['index', 'show']);
-    // Route::apiResource('parts', PartController::class)->except(['index', 'show']);
+    
+    // --- Mechanic Onboarding & Profile Management ---
+    Route::post('/mechanic/apply/otp/send', [MechanicController::class, 'sendOtp'])
+        ->middleware('throttle:20,1');
+    Route::post('/mechanic/apply/otp/verify', [MechanicController::class, 'verifyOtp'])
+        ->middleware('throttle:30,1');
+    Route::post('/mechanic/apply', [MechanicController::class, 'store']);
+    Route::post('/mechanic/apply', [MechanicController::class, 'store']);
+    Route::get('/mechanic/profile', [MechanicController::class, 'myProfile']);
+    Route::get('/mechanic-profile', [MechanicController::class, 'myProfile']); // Legacy alias
     Route::apiResource('mechanics', MechanicController::class)->except(['index', 'show']);
-    Route::apiResource('sellers', SellerController::class)->except(['index', 'show']);
-    Route::apiResource('reviews', ReviewController::class)->except(['index', 'show']);
-    Route::apiResource('consultations', ConsultationController::class);
-    Route::apiResource('user-motorcycles', UserMotorcycleController::class);
-    Route::get('mechanic/consultations', [ConsultationController::class, 'mechanicRequests']);
-    // Para sa pag-delete o pag-manage og tagsa-tagsa nga file
-    Route::apiResource('consultation-media', ConsultationMediaController::class)->only(['destroy']);
-    // Diagnostic Reports (Shallow Nested Resource)
-    Route::apiResource('consultations.diagnostic-reports', DiagnosticReportController::class)->shallow();
-    Route::apiResource('maintenance-logs', MaintenanceLogController::class);
+    
+    // --- Verified Mechanic Workspace (Requires Approved Mechanic Profile) ---
+    Route::middleware('verified.mechanic')->group(function () {
+        Route::prefix('mechanic')->group(function () {
+            Route::get('/dashboard', [ConsultationController::class, 'mechanicDashboard']);
+            Route::patch('/availability', [MechanicController::class, 'toggleAvailability']);
+            Route::get('/consultations', [ConsultationController::class, 'mechanicRequests']);
+        });
 
-    // --- RIDER ROUTES ---
-    // Mag-submit og documents para sa iyang motor, ug i-check ang status sa iyang compliance
-    Route::post('/lto-compliance/{user_motorcycle}', [LTOComplianceController::class, 'store']);
-    Route::get('/lto-compliance', [LTOComplianceController::class, 'index']);
-    Route::get('/lto-compliance/{lto_compliance}', [LTOComplianceController::class, 'show']);
-    Route::get('/lto-compliance/{lto_compliance}/image', [LTOComplianceController::class, 'showImage']);
+        // Mechanic-only consultation execution actions
+        Route::post('consultations/{consultation}/qr-challenge/scan', [ConsultationQrController::class, 'scan']);
+        Route::post('consultations/{consultation}/complete', [ConsultationController::class, 'complete']);
+    });
 
-    Route::get('/mechanic-profile', [
-        MechanicController::class,
-        'myProfile',
-    ]);
+    //GOD MODE//
+    Route::middleware('verified.mechanic')->prefix('mechanic')->group(function () {
+    Route::get('wallet', [MechanicWalletController::class, 'show']);
+    Route::post('wallet/topup', [MechanicWalletController::class, 'submitTopup']);
 });
 
+    // --- Rider Garage & LTO Compliance ---
+    Route::get('user-motorcycles/archived', [UserMotorcycleController::class, 'archived']);
+    Route::get('user-motorcycles/archived/{id}', [UserMotorcycleController::class, 'showArchived']);
+    Route::apiResource('user-motorcycles', UserMotorcycleController::class);
 
+    Route::apiResource('personal-maintenance-entries', PersonalMaintenanceEntryController::class);
 
-//SUPER DUPER ADMIN
+    Route::prefix('lto-compliance')->group(function () {
+        Route::get('/', [LTOComplianceController::class, 'index']);
+        Route::post('/{user_motorcycle}', [LTOComplianceController::class, 'store']);
+        Route::get('/{lto_compliance}', [LTOComplianceController::class, 'show']);
+        Route::get('/{lto_compliance}/image', [LTOComplianceController::class, 'showImage']);
+    });
+
+    // --- Consultations, Diagnostics & Service History ---
+    Route::apiResource('consultations', ConsultationController::class);
+    Route::patch('consultations/{consultation}/location', [ConsultationController::class, 'updateLocation']);
+    Route::post('consultations/{consultation}/qr-challenge', [ConsultationQrController::class, 'store']);
+    Route::get('consultations/{consultation}/qr-challenge/pending', [ConsultationQrController::class, 'pendingScan']);
+    Route::post('consultations/{consultation}/qr-challenge/confirm', [ConsultationQrController::class, 'confirmArrival']);
+
+    Route::apiResource('consultation-media', ConsultationMediaController::class)->only(['destroy']);
+    Route::apiResource('consultations.diagnostic-reports', DiagnosticReportController::class)->shallow();
+    Route::apiResource('maintenance-logs', MaintenanceLogController::class)->only(['index', 'store', 'show']);
+
+    // --- Sellers & Reviews ---
+    Route::apiResource('sellers', SellerController::class)->except(['index', 'show']);
+    Route::apiResource('reviews', ReviewController::class)->except(['index', 'show']);
+});
+
+/*
+|--------------------------------------------------------------------------
+| 3. Admin Routes
+|--------------------------------------------------------------------------
+*/
 Route::middleware(['auth:sanctum', 'not.banned', 'admin'])->prefix('admin')->group(function () {
 
-    // 1. Dashboard Stats (Kani ang una para dili ma-intercept sa resource)
+    // Dashboard & Catalog Management
     Route::get('/stats', [AdminDashboardController::class, 'index']);
     Route::apiResource('brands', BrandController::class);
     Route::apiResource('categories', CategoryController::class);
     Route::apiResource('parts', PartController::class);
-    // 2. Admin Reviews (Kini mo-generate og /api/admin/reviews)
-    // Direkta na ni tanan: index, show, store, update, destroy para sa Admin
-    Route::apiResource('reviews', ReviewController::class)->only(['index', 'show', 'destroy']);
-    // Verification Routes
+
+    // Account & Compliance Verifications
+    // Account & Compliance Verifications
+    Route::get('/mechanics/pending', [MechanicController::class, 'pendingApplications']);
+    Route::get('/mechanics/{mechanic}/documents/{media}', [MechanicController::class, 'showDocument']);
+    Route::patch('/mechanics/{mechanic}/verify', [MechanicController::class, 'verify']);
     Route::patch('/mechanics/{mechanic}/verify', [MechanicController::class, 'verify']);
     Route::patch('/sellers/{seller}/verify', [SellerController::class, 'verify']);
-    // User Management CRUD
-    Route::apiResource('users', UserController::class)->only(['index', 'show', 'update', 'destroy']);
-    // 4. Verification Actions (Real-life Rider Buddy features)
-    // Listahan sa tanang pending para ma-review sa admin
     Route::get('/lto-compliance/pending', [LTOComplianceController::class, 'listpending']);
-    //Admin Verification (Approve/Reject)
     Route::patch('/lto-compliance/{lto_compliance}/verify', [LTOComplianceController::class, 'verify']);
+
+    // User & Content Moderation
+    Route::apiResource('reviews', ReviewController::class)->only(['index', 'show', 'destroy']);
+    Route::apiResource('users', UserController::class)->only(['index', 'show', 'update', 'destroy']);
     Route::patch('/users/{user}/ban', [UserController::class, 'ban']);
     Route::patch('/users/{user}/unban', [UserController::class, 'unban']);
 });
