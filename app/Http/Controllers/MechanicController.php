@@ -64,7 +64,11 @@ class MechanicController extends Controller
                 ->with([
                     'user:id,name',
                     'media' => fn($q) => $q->whereIn('collection', MechanicMedia::PUBLIC_COLLECTIONS),
+                ])
+                ->withCount([
+                    'reviews as reviews_count' => fn($q) => $q->visible(),
                 ]);
+                
 
             $hasLocation = isset($validated['lat'], $validated['lng']);
 

@@ -22,6 +22,8 @@ class ConsultationResource extends Resource
     protected static ?string $navigationGroup = 'God Mode Operations';
     protected static ?string $navigationLabel = 'Live SOS & Overrides';
     protected static ?int $navigationSort = 3;
+
+    
     public static function canViewAny(): bool
     {
         return Auth::user()?->isAdmin() ?? false;

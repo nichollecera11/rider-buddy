@@ -22,6 +22,11 @@ class WalletTopupRequestResource extends Resource
     protected static ?string $navigationGroup = 'God Mode Operations';
     protected static ?string $navigationLabel = 'GCash Top-Up Desk';
     protected static ?int $navigationSort = 2;
+    
+    public static function canCreate(): bool
+    {
+        return false;
+    }
 
     public static function infolist(Infolist $infolist): Infolist
     {

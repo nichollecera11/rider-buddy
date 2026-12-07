@@ -36,6 +36,7 @@ class ConsultationController extends Controller
                 'mechanic.user:id,name',
                 'motorcycle.brand',
                 'media',
+                'review:id,consultation_id,rating,headline,comment,created_at',
             ]);
 
             // Rider Mode: only return consultations created by this user.
@@ -246,6 +247,7 @@ class ConsultationController extends Controller
                 'mechanic.user:id,name',
                 'motorcycle.brand:id,name',
                 'media',
+                'review:id,consultation_id,rating,headline,comment,created_at',
                 'diagnosticReport' => function ($query) use ($isAssignedMechanic) {
                     // Riders only see issued reports; the assigned mechanic sees drafts too.
                     if (!$isAssignedMechanic) {

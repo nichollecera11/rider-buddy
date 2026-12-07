@@ -22,13 +22,13 @@ class LTOCompliance extends Model
         'rejection_reason',
         'remarks',
         'verified_by',
-        'verified_at' => 'datetime'
+        'verified_at',
 
     ];
 
     protected $casts = [
         'registration_expiry' => 'date',
-        'verified_at' => 'date'
+        'verified_at' => 'datetime',
     ];
 
     public function verifier()

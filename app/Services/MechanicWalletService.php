@@ -165,4 +165,94 @@ class MechanicWalletService
             ]);
         });
     }
+    /**
+     * Manual God Mode wallet adjustment (bonus, refund, or admin_adjustment) with audit trail.
+     */
+    public function adminAdjustBalance(
+        Mechanic $mechanic,
+        float $signedAmount,
+        string $type = 'admin_adjustment',
+        ?string $notes = null,
+        ?int $adminId = null
+    ): WalletTransaction {
+        if (abs($signedAmount) < 0.01) {
+            throw new RuntimeException('Adjustment amount cannot be zero.');
+        }
+
+        if (!in_array($type, ['bonus', 'refund', 'admin_adjustment'], true)) {
+            throw new RuntimeException('Invalid wallet adjustment type.');
+        }
+
+        return DB::transaction(function () use ($mechanic, $signedAmount, $type, $notes, $adminId) {
+            $wallet = $this->getOrCreateWallet($mechanic);
+            $lockedWallet = MechanicWallet::whereKey($wallet->id)->lockForUpdate()->firstOrFail();
+
+            $beforeBalance = (float) $lockedWallet->balance;
+            $delta = round($signedAmount, 2);
+            $newBalance = round($beforeBalance + $delta, 2);
+
+            $lockedWallet->update(['balance' => $newBalance]);
+
+            if ($newBalance < MechanicWallet::MIN_ONLINE_BALANCE && $mechanic->is_available) {
+                $mechanic->update(['is_available' => false]);
+            }
+
+            $actorId = $adminId ?? auth()->id();
+
+            $tx = WalletTransaction::create([
+                'mechanic_wallet_id' => $lockedWallet->id,
+                'type' => $type,
+                'amount' => $delta,
+                'balance_after' => $newBalance,
+                'reference_type' => 'Mechanic',
+                'reference_id' => $mechanic->id,
+                'performed_by' => $actorId,
+                'notes' => $notes ?: 'Manual God Mode wallet adjustment.',
+            ]);
+
+            AdminAuditLog::record(
+                action: 'wallet.admin_adjusted',
+                target: $lockedWallet,
+                before: ['balance' => $beforeBalance],
+                after: ['balance' => $newBalance, 'delta' => $delta, 'type' => $type],
+                notes: $notes,
+                adminId: $actorId
+            );
+
+            return $tx;
+        });
+    }
+
+    /**
+     * Freezes or unfreezes a mechanic's wallet; freezing forces the mechanic offline immediately.
+     */
+    public function setWalletFrozen(
+        Mechanic $mechanic,
+        bool $frozen,
+        ?string $reason = null,
+        ?int $adminId = null
+    ): MechanicWallet {
+        return DB::transaction(function () use ($mechanic, $frozen, $reason, $adminId) {
+            $wallet = $this->getOrCreateWallet($mechanic);
+            $lockedWallet = MechanicWallet::whereKey($wallet->id)->lockForUpdate()->firstOrFail();
+
+            $beforeFrozen = (bool) $lockedWallet->is_frozen;
+            $lockedWallet->update(['is_frozen' => $frozen]);
+
+            if ($frozen && $mechanic->is_available) {
+                $mechanic->update(['is_available' => false]);
+            }
+
+            AdminAuditLog::record(
+                action: $frozen ? 'wallet.frozen' : 'wallet.unfrozen',
+                target: $lockedWallet,
+                before: ['is_frozen' => $beforeFrozen],
+                after: ['is_frozen' => $frozen],
+                notes: $reason,
+                adminId: $adminId ?? auth()->id()
+            );
+
+            return $lockedWallet->fresh();
+        });
+    }
 }

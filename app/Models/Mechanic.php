@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use App\Models\Review;
 
 class Mechanic extends Model
 {
@@ -84,13 +85,6 @@ class Mechanic extends Model
     {
         // Gamita ang imong bag-ong MechanicMedia model
         return $this->hasMany(MechanicMedia::class);
-    }
-
-    // 2. REVIEWS (Polymorphic gihapon ni kay ang Reviews 
-// pwede man sa Parts, Motorcycle, ug Mechanic)
-    public function reviews()
-    {
-        return $this->morphMany(Review::class, 'reviewable');
     }
 
     // 3. DISTANCE CALCULATION (Perfect na ni!)
@@ -189,5 +183,9 @@ class Mechanic extends Model
     public function topupRequests()
     {
         return $this->hasMany(WalletTopupRequest::class)->latest();
+    }
+    public function reviews()
+    {
+        return $this->morphMany(Review::class, 'reviewable');
     }
 }

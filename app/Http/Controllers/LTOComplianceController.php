@@ -17,26 +17,30 @@ class LTOComplianceController extends Controller
     /**
      * Display a listing of the resource.
      */
-    public function index()
+    public function index(Request $request)
     {
         try {
-            $records = LTOCompliance::with('user_motorcycle.brand')
+            $query = LTOCompliance::with('user_motorcycle.brand')
                 ->whereHas('user_motorcycle', function ($q) {
                     $q->where('user_id', auth()->id());
-                })
-                ->latest()
-                ->get();
+                });
+
+            if ($request->filled('user_motorcycle_id')) {
+                $query->where('user_motorcycle_id', $request->input('user_motorcycle_id'));
+            }
+
+            $records = $query->latest()->get();
 
             return response()->json([
                 'message' => 'LTO records retrieved successfully',
                 'count' => $records->count(),
-                'data' => $records
+                'data' => $records,
             ], 200);
         } catch (Exception $e) {
             Log::error("LTO Index Error: " . $e->getMessage());
             return response()->json([
                 'message' => 'Failed to retrieve LTO records',
-                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
             ], 500);
         }
     }
@@ -55,50 +59,54 @@ class LTOComplianceController extends Controller
     public function store(StoreLTOComplianceRequest $request, UserMotorcycle $userMotorcycle)
     {
         $this->authorize('create', [LTOCompliance::class, $userMotorcycle]);
+
+        $hasActiveSubmission = LTOCompliance::where('user_motorcycle_id', $userMotorcycle->id)
+            ->whereIn('status', ['pending', 'approved'])
+            ->exists();
+
+        if ($hasActiveSubmission) {
+            return response()->json([
+                'message' => 'This motorcycle already has an active or pending LTO submission.',
+            ], 409);
+        }
+
         $fields = $request->validated();
         $path = null;
 
         DB::beginTransaction();
 
         try {
+            $path = $request->file('file')->store('lto_docs', 'private');
 
+            $lto = LTOCompliance::create([
+                'user_motorcycle_id' => $userMotorcycle->id,
+                'plate_number' => $fields['plate_number'],
+                'engine_number' => $fields['engine_number'],
+                'chassis_number' => $fields['chassis_number'],
+                'registration_expiry' => $fields['registration_expiry'],
+                'status' => 'pending',
+            ]);
 
-            if ($request->hasFile('file')) {
-                $file = $request->file('file');
-                $filename = time() . '_' . $file->getClientOriginalName();
+            $lto->media()->create([
+                'file_path' => $path,
+                'document_type' => 'OR_CR',
+            ]);
 
-                $path = $request->file('file')->store('lto_docs', 'private');
+            DB::commit();
 
-                $lto = LTOCompliance::create([
-                    'user_motorcycle_id' => $userMotorcycle->id,
-                    'plate_number' => $fields['plate_number'],
-                    'engine_number' => $fields['engine_number'],
-                    'chassis_number' => $fields['chassis_number'],
-                    'registration_expiry' => $fields['registration_expiry'],
-                    'status' => 'pending',
-                ]);
-
-                $lto->media()->create([
-                    'file_path' => $path,
-                    'document_type' => 'OR_CR',
-                ]);
-
-                DB::commit();
-                return response()->json([
-                    'message' => 'LTO Documents Submitted for Verification'
-                ], 201);
-
-
-
-            }
+            return response()->json([
+                'message' => 'LTO Documents Submitted for Verification',
+                'data' => $lto,
+            ], 201);
         } catch (Exception $e) {
             DB::rollBack();
-            if (isset($path) && Storage::disk('private')->exists($path)) {
+            if ($path && Storage::disk('private')->exists($path)) {
                 Storage::disk('private')->delete($path);
             }
+            Log::error("LTO Store Error: " . $e->getMessage());
             return response()->json([
                 'message' => 'LTO Documents Submission Failed',
-                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
             ], 500);
         }
     }
