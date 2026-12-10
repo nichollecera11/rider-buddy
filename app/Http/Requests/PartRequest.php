@@ -6,51 +6,77 @@ use Illuminate\Foundation\Http\FormRequest;
 
 class PartRequest extends FormRequest
 {
-    /**
-     * Determine if the user is authorized to make this request.
-     */
     public function authorize(): bool
     {
         return true;
     }
 
-    /**
-     * Get the validation rules that apply to the request.
-     *
-     * @return array<string, \Illuminate\Contracts\Validation\ValidationRule|array<mixed>|string>
-     */
+    protected function prepareForValidation(): void
+    {
+        $isStore = $this->isMethod('post') && !$this->route('part');
+
+        if ($isStore) {
+            $defaults = [];
+            if (!$this->has('is_negotiable')) {
+                $defaults['is_negotiable'] = false;
+            }
+            if (!$this->has('is_universal')) {
+                $defaults['is_universal'] = false;
+            }
+            if (!$this->has('is_open_for_swap')) {
+                $defaults['is_open_for_swap'] = false;
+            }
+            if (!$this->has('stock_quantity')) {
+                $defaults['stock_quantity'] = 1;
+            }
+            if (!$this->has('type')) {
+                $defaults['type'] = 'aftermarket';
+            }
+            if (!$this->has('condition')) {
+                $defaults['condition'] = 'used';
+            }
+
+            if (!empty($defaults)) {
+                $this->merge($defaults);
+            }
+        }
+    }
+
     public function rules(): array
     {
-        $isUpdate = $this->isMethod('put') || $this->isMethod('patch');
+        $isUpdate = $this->isMethod('put')
+            || $this->isMethod('patch')
+            || ($this->isMethod('post') && $this->route('part') !== null);
+
+        $req = $isUpdate ? 'sometimes' : 'required';
+
         return [
-            // Kung Update, 'sometimes' ra (pwede dili i-send ang field). 
-            // Kung Store, 'required' gyud (dapat naay sulod).
-            'category_id' => ($isUpdate ? 'sometimes' : 'required') . '|exists:categories,id',
-            'brand_id' => ($isUpdate ? 'sometimes' : 'required') . '|exists:brands,id',
-            'part_name' => ($isUpdate ? 'sometimes' : 'required') . '|string|max:255',
-            'part_number' => 'nullable|string',
-            'type' => ($isUpdate ? 'sometimes' : 'required') . '|in:original,replacement,aftermarket',
-            'condition' => ($isUpdate ? 'sometimes' : 'required') . '|in:new,used',
-            'price' => ($isUpdate ? 'sometimes' : 'required') . '|numeric|min:0',
-            'is_negotiable' => ($isUpdate ? 'sometimes' : 'required') . '|boolean',
-            'stock_quantity' => ($isUpdate ? 'sometimes' : 'required') . '|integer|min:0',
-            'oem_compatibility' => 'nullable|string',
-            'is_universal' => ($isUpdate ? 'sometimes' : 'required') . '|boolean',
-            'dimensions' => 'nullable|string',
-            'is_open_for_swap' => ($isUpdate ? 'sometimes' : 'required') . '|boolean',
-            'swap_preferences' => 'required_if:is_open_for_swap,true,1|nullable|string',
-            'description' => 'nullable|string',
-            'location' => 'nullable|string',
+            'category_id' => "{$req}|exists:categories,id",
+            'brand_id' => "{$req}|exists:brands,id",
+            'part_name' => "{$req}|string|max:255",
+            'part_number' => 'nullable|string|max:120',
+            'type' => "{$req}|in:original,replacement,aftermarket",
+            'condition' => "{$req}|in:new,used",
+            'price' => "{$req}|numeric|min:0",
+            'is_negotiable' => "{$req}|boolean",
+            'stock_quantity' => "{$req}|integer|min:0",
+            'oem_compatibility' => 'nullable|string|max:500',
+            'is_universal' => "{$req}|boolean",
+            'dimensions' => 'nullable|string|max:255',
+            'is_open_for_swap' => "{$req}|boolean",
+            'swap_preferences' => 'required_if:is_open_for_swap,true,1|nullable|string|max:500',
+            'description' => 'nullable|string|max:3000',
+            'location' => 'nullable|string|max:255',
+            'status' => 'sometimes|in:available,sold',
 
-            // 2. Image Logic para sa Store
+            // Multi-image support on create & update (up to 5 photos)
             'images' => 'nullable|array|max:5',
-            'images.*' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
+            'images.*' => 'image|mimes:jpeg,png,jpg,webp|max:4096',
 
-            // 3. Image Logic para sa Update ra (Kani ra ang dugang)
-            'remove_image_ids' => 'nullable|array',
-            'remove_image_ids.*' => 'exists:images,id',
             'new_images' => 'nullable|array|max:5',
-            'new_images.*' => 'image|mimes:jpeg,png,jpg,webp|max:2048',
+            'new_images.*' => 'image|mimes:jpeg,png,jpg,webp|max:4096',
+            'remove_image_ids' => 'nullable|array',
+            'remove_image_ids.*' => 'integer|exists:images,id',
             'primary_image_id' => 'nullable|integer|exists:images,id',
         ];
     }

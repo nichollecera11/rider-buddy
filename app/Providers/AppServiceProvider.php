@@ -5,15 +5,23 @@ namespace App\Providers;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Database\SQLiteConnection;
+use App\Contracts\SmsOtpGateway;
+use App\Services\Sms\LogSmsOtpGateway;
+use App\Services\Sms\SemaphoreSmsOtpGateway;
 
 class AppServiceProvider extends ServiceProvider
 {
     /**
      * Register any application services.
      */
+
     public function register(): void
     {
-        //
+        $this->app->bind(SmsOtpGateway::class, function () {
+            return config('otp.sms_driver') === 'semaphore'
+                ? new SemaphoreSmsOtpGateway()
+                : new LogSmsOtpGateway();
+        });
     }
 
     /**

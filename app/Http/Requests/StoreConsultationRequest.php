@@ -33,6 +33,11 @@ class StoreConsultationRequest extends FormRequest
                 'required',
                 Rule::in(['standard', 'sos']),
             ],
+            'payment_method' => [
+                'sometimes',
+                'nullable',
+                Rule::in(['cash', 'gcash', 'maya']),
+            ],
 
             'issue_description' => [
                 'required',

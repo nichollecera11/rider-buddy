@@ -68,7 +68,7 @@ class DiagnosticReportController extends Controller
 
             return response()->json([
                 'message' => 'Failed to Retrieve Diagnostic Reports',
-                'error' => env('APP_DEBUG') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
             ], 500);
         }
     }
@@ -78,9 +78,15 @@ class DiagnosticReportController extends Controller
      */
     public function store(StoreDiagnosticReportRequest $request, Consultation $consultation)
     {
-        if (!$consultation->isAssignedMechanic(auth()->user())) {
+
+        $user = auth()->user();
+
+        if (
+            !$user->canUseMechanicMode()
+            || !$consultation->isAssignedMechanic($user)
+        ) {
             return response()->json([
-                'message' => 'Unauthorized, Only the assigned Mechanic can issue this report'
+                'message' => 'Unauthorized to create diagnostic report for this consultation.'
             ], 403);
         }
         if ($consultation->diagnosticReport()->exists()) {
@@ -109,7 +115,7 @@ class DiagnosticReportController extends Controller
 
             return response()->json([
                 'message' => 'Error creating diagnostic report',
-                'error' => env('APP_DEBUG') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
             ], 500);
         }
     }
@@ -131,7 +137,7 @@ class DiagnosticReportController extends Controller
             Log::error("Diagnostic Report Show Error [ID: {$diagnostic_report->id}]: " . $e->getMessage());
             return response()->json([
                 'message' => 'Failed to retrieve Diagnostic Report',
-                'error' => env('APP_DEBUG') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
             ], 500);
         }
     }
@@ -166,7 +172,7 @@ class DiagnosticReportController extends Controller
 
             return response()->json([
                 'message' => 'Failed to Update Diagnostic Report',
-                'error' => env('APP_DEBUG') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
             ], 500);
         }
     }
@@ -192,7 +198,7 @@ class DiagnosticReportController extends Controller
 
             return response()->json([
                 'message' => 'Delete Diagnostic Report Failed',
-                'error' => env('APP_DEBUG') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
             ], 500);
         }
     }

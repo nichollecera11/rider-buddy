@@ -4,40 +4,57 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\LoginRequest;
 use App\Http\Requests\RegisterRequest;
+use App\Http\Requests\UpdatePasswordRequest;
 use App\Models\User;
+use App\Services\AuthOtpService;
 use Exception;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 
 class AuthController extends Controller
 {
-    public function register(RegisterRequest $request)
+    public function register(RegisterRequest $request, AuthOtpService $otpService)
     {
         $fields = $request->validated();
 
-        try {
-            // Only name, email and password are ever read from the request,
-            // so nobody can register themselves as an admin.
-            $user = User::create([
-                'name' => $fields['name'],
-                'email' => $fields['email'],
-                'password' => bcrypt($fields['password']),
-            ]);
+        $otpService->assertVerificationToken(
+            'email',
+            $fields['email'],
+            'register',
+            $fields['email_verification_token']
+        );
 
-            $token = $user->createToken('riderbuddytoken')->plainTextToken;
+        try {
+            [$user, $token] = DB::transaction(function () use ($fields) {
+                $user = User::create([
+                    'name' => $fields['name'],
+                    'email' => $fields['email'],
+                    'password' => bcrypt($fields['password']),
+                ]);
+
+                $user->forceFill([
+                    'email_verified_at' => now(),
+                ])->save();
+
+                $token = $user->createToken('riderbuddytoken')->plainTextToken;
+
+                return [$user->refresh(), $token];
+            });
+
+            $otpService->forgetVerificationToken('email', $fields['email'], 'register');
 
             return response()->json([
-                // refresh() loads the database defaults (role, is_active, ...) so the shape matches login
-                'user' => $user->refresh(),
+                'user' => $user,
                 'token' => $token,
             ], 201);
-
         } catch (Exception $e) {
-            Log::error("Register Error: " . $e->getMessage());
+            Log::error('Register Error: ' . $e->getMessage());
+
             return response()->json([
                 'message' => 'Registration failed',
-                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
             ], 500);
         }
     }
@@ -48,12 +65,10 @@ class AuthController extends Controller
 
         $user = User::where('email', $fields['email'])->first();
 
-        // Same message for "no such email" and "wrong password"
         if (!$user || !Hash::check($fields['password'], $user->password)) {
             return response()->json(['message' => 'Invalid email or password'], 401);
         }
 
-        // Checked AFTER the password, so banned status is never revealed to someone who doesn't know it
         if ($user->is_banned) {
             return response()->json(['message' => 'Your account has been banned.'], 403);
         }
@@ -63,11 +78,80 @@ class AuthController extends Controller
         return response()->json(['user' => $user, 'token' => $token], 200);
     }
 
-    // The route already pointed here, but this method did not exist
     public function logout(Request $request)
     {
         $request->user()->currentAccessToken()->delete();
 
         return response()->json(['message' => 'Logged out successfully'], 200);
+    }
+
+    public function me(Request $request)
+    {
+        return response()->json([
+            'status' => 'success',
+            'data' => ProfileController::formatMePayload($request->user()),
+        ], 200);
+    }
+
+    public function updatePassword(UpdatePasswordRequest $request)
+    {
+        $user = $request->user();
+        $fields = $request->validated();
+
+        try {
+            $user->forceFill([
+                'password' => Hash::make($fields['password']),
+            ])->save();
+
+            $revokedSessions = 0;
+
+            if ($request->boolean('logout_other_devices', false)) {
+                $currentToken = $user->currentAccessToken();
+
+                if ($currentToken && isset($currentToken->id)) {
+                    $revokedSessions = $user->tokens()
+                        ->where('id', '!=', $currentToken->id)
+                        ->delete();
+                }
+            }
+
+            return response()->json([
+                'message' => $revokedSessions > 0
+                    ? "Password updated and {$revokedSessions} other session(s) signed out."
+                    : 'Password updated successfully.',
+                'data' => [
+                    'revoked_sessions' => $revokedSessions,
+                ],
+            ], 200);
+        } catch (Exception $e) {
+            Log::error('Update Password Error: ' . $e->getMessage());
+
+            return response()->json([
+                'message' => 'Could not update password right now.',
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
+            ], 500);
+        }
+    }
+
+    public function logoutOtherDevices(Request $request)
+    {
+        $user = $request->user();
+        $currentToken = $user->currentAccessToken();
+
+        $revokedSessions = 0;
+        if ($currentToken && isset($currentToken->id)) {
+            $revokedSessions = $user->tokens()
+                ->where('id', '!=', $currentToken->id)
+                ->delete();
+        }
+
+        return response()->json([
+            'message' => $revokedSessions > 0
+                ? "Signed out of {$revokedSessions} other device(s)."
+                : 'No other active sessions found.',
+            'data' => [
+                'revoked_sessions' => $revokedSessions,
+            ],
+        ], 200);
     }
 }

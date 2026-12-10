@@ -25,12 +25,15 @@ class RegisterRequest extends FormRequest
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|max:255|unique:users,email',
             'password' => 'required|string|min:8|confirmed',
+            'email_verification_token' => 'required|string|min:32|max:128',
         ];
     }
     protected function prepareForValidation(): void
     {
-        if (is_string($this->email)) {
-            $this->merge(['email' => strtolower($this->email)]);
+        if ($this->has('email')) {
+            $this->merge([
+                'email' => strtolower(trim((string) $this->input('email'))),
+            ]);
         }
     }
 }

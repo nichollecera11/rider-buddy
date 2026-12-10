@@ -3,189 +3,411 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\PartRequest;
-use Exception;
-use Illuminate\Http\Request;
+use App\Http\Resources\PartResource;
 use App\Models\Part;
 use App\Models\Seller;
+use App\Models\UserMotorcycle;
+use Exception;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Validation\Rules\ImageFile;
 use Illuminate\Support\Facades\Log;
-use App\Http\Resources\PartResource;
+use Illuminate\Support\Facades\Storage;
 
 class PartController extends Controller
 {
-    /**
-     * Display a listing of the resource.
-     */
     public function index(Request $request)
     {
+        $matchedBike = null;
+        $authUser = $request->user('sanctum');
 
-        $query = Part::with(['seller', 'category', 'brand']);
+        if ($request->filled('motorcycle_id') && $authUser) {
+            $matchedBike = UserMotorcycle::with('brand')
+                ->where('id', $request->integer('motorcycle_id'))
+                ->where('user_id', $authUser->id)
+                ->first();
 
-        $query->when($request->search, function ($q, $search) {
-            $q->where('part_name', 'like', "%{$search}%");
-        });
-        $query->when($request->brand_id, function ($q, $brand_id) {
-            $q->where('brand_id', $brand_id);
-        });
-        $query->when($request->category_id, function ($q, $category) {
-            $q->where('category_id', $category);
-        });
-        $query->when($request->condition, function ($q, $cond) {
-            $q->where('condition', $cond);
-        });
-        $query->when($request->oem_compatibility, function ($q, $oem) {
-            $q->where(function ($subQuery) use ($oem) {
-                $subQuery->where('oem_compatibility', 'like', "%{$oem}%")
-                    ->orWhere('is_universal', true);
-            });
-        });
-        $query->when($request->min_price, function ($q, $min) {
-            $q->where('price', '>=', $min);
-        });
-        $query->when($request->max_price, function ($q, $max) {
-            $q->where('price', '<=', $max);
-        });
-        $parts = $query->latest()->paginate(12);
-
-        // return response()->json($parts);
-        return PartResource::collection($parts);
-
-    }
-
-    /**
-     * Store a newly created resource in storage.
-     */
-    public function store(PartRequest $request)
-    {
-
-        abort_if(!in_array(auth()->user()->role, ['admin', 'seller']), 403, 'Unauthorized');
-
-        //kwaon sa nato una ang seller para dili nata mag butang ug seller sa seeding
-        $seller = Seller::where('user_id', auth()->id())->first();
-
-        if (!$seller && auth()->user()->role === 'seller') {
-            return response()->json(['message' => 'You need to create Seller Profile']);
-        }
-        //PartRequest ga handle ani
-        $fields = $request->validated();
-
-        $fields['seller_id'] = $seller ? $seller->id : 1;
-
-        try {
-            //Naa ni sa PartModel
-            $part = Part::storeWithImages($fields, $request->file('images'));
-           
-            return response()->json(['message' => 'Parts Saved', 'data' => $part->load('images', 'brand', 'category', 'seller.user')], 201);
-        } catch (Exception $e) {
-            Log::error("Error Listing Failed: " . $e->getMessage());
-            return response()->json([
-                'message' => 'Error Listing Parts',
-                'error' => config('app.debug')? $e->getMessage() : 'Server Error'
-            ], 500);
-        }
-
-    }
-
-    /**
-     * Display the specified resource.
-     */
-    public function show(Part $part)
-    {
-        $part->load(['seller', 'category', 'brand', 'images']);
-        return new PartResource($part);
-
-    }
-
-    /**
-     * Update the specified resource in storage.
-     */
-    public function update(PartRequest $request, Part $part)
-    {
-
-        $user = auth()->user();
-        $seller = Seller::where('user_id', $user->id)->first();
-
-        if($user->role !== 'admin'){
-            if (!$seller || $part->seller_id !== $seller->id){
-                return response()->json(['message' => 'Unauthorized: You do not own this part'], 403);
+            if ($matchedBike) {
+                $request->attributes->set('matched_motorcycle', $matchedBike);
             }
         }
-        // abort_if(!in_array(auth()->user()->role, ['admin','seller']), 403, 'Unauthorized');
 
-        // if (!$part) {
-        //     return response()->json(['message' => 'Parts not found'], 404);
-        // }
+        $query = Part::with(['seller.user', 'category', 'brand', 'images', 'compatibilities.brand']);
 
-        // $seller = Seller::where('user_id', auth()->id())->first();
+        // Hide sold items from the public storefront unless explicitly requested
+        if (!$request->boolean('include_sold') && !$request->filled('status')) {
+            $query->where('parts.status', 'available');
+        } elseif ($request->filled('status')) {
+            $query->where('parts.status', $request->input('status'));
+        }
 
-        // if (!$seller || $part->seller_id !== $seller->id) {
-        //     return response()->json(['message' => 'Unauthorized'], 403);
-        // }
+        // Hybrid storefront filter: all | official | rider
+        $listingSource = $request->input('listing_source');
+        if ($listingSource === 'official') {
+            $query->whereHas('seller', fn ($s) => $s->where('seller_type', Seller::TYPE_PARTNER_SHOP));
+        } elseif ($listingSource === 'rider') {
+            $query->whereHas('seller', fn ($s) => $s->where('seller_type', Seller::TYPE_PERSONAL));
+        }
 
-        $fields = $request->validated();
+        if ($request->boolean('is_open_for_swap')) {
+            $query->where('parts.is_open_for_swap', true);
+        }
+
+        if ($request->filled('search')) {
+            $search = mb_strtolower(trim((string) $request->input('search')));
+            $pattern = "%{$search}%";
+
+            $query->where(function ($q) use ($pattern) {
+                $q->whereRaw('LOWER(parts.part_name) LIKE ?', [$pattern])
+                    ->orWhereRaw('LOWER(COALESCE(parts.part_number, \'\')) LIKE ?', [$pattern])
+                    ->orWhereRaw('LOWER(COALESCE(parts.oem_compatibility, \'\')) LIKE ?', [$pattern])
+                    ->orWhereRaw('LOWER(COALESCE(parts.description, \'\')) LIKE ?', [$pattern])
+                    ->orWhereHas('brand', fn ($b) => $b->whereRaw('LOWER(name) LIKE ?', [$pattern]))
+                    ->orWhereHas('category', fn ($c) => $c->whereRaw('LOWER(name) LIKE ?', [$pattern]))
+                    ->orWhereHas('seller', fn ($s) => $s->whereRaw('LOWER(COALESCE(shop_name, \'\')) LIKE ?', [$pattern]));
+            });
+        }
+
+        $query->when($request->seller_id, fn ($q, $sellerId) => $q->where('parts.seller_id', $sellerId));
+        $query->when($request->brand_id, fn ($q, $brandId) => $q->where('parts.brand_id', $brandId));
+        $query->when($request->category_id, fn ($q, $categoryId) => $q->where('parts.category_id', $categoryId));
+        $query->when($request->condition, fn ($q, $cond) => $q->where('parts.condition', $cond));
+        $query->when($request->min_price, fn ($q, $min) => $q->where('parts.price', '>=', $min));
+        $query->when($request->max_price, fn ($q, $max) => $q->where('parts.price', '<=', $max));
+
+        if ($request->boolean('in_stock')) {
+            $query->where('parts.stock_quantity', '>', 0)->where('parts.status', 'available');
+        }
+
+        $query->when($request->oem_compatibility, function ($q, $oem) {
+            $q->where(function ($subQuery) use ($oem) {
+                $subQuery->where('parts.oem_compatibility', 'like', "%{$oem}%")
+                    ->orWhere('parts.is_universal', true);
+            });
+        });
+
+        if ($matchedBike && $request->boolean('only_fits')) {
+            $bikeModel = trim((string) $matchedBike->model);
+            $bikeBrandId = $matchedBike->brand_id;
+            $bikeBrandName = trim((string) ($matchedBike->brand?->name ?? ''));
+            $bikeCc = is_numeric($matchedBike->engine_capacity) ? (int) $matchedBike->engine_capacity : null;
+
+            $query->where(function ($fitQuery) use ($bikeModel, $bikeBrandId, $bikeBrandName, $bikeCc) {
+                $fitQuery->where('parts.is_universal', true)
+                    ->orWhereHas('compatibilities', function ($comp) use ($bikeModel, $bikeBrandId, $bikeCc) {
+                        $comp->where(function ($b) use ($bikeBrandId) {
+                            $b->whereNull('brand_id');
+                            if ($bikeBrandId) {
+                                $b->orWhere('brand_id', $bikeBrandId);
+                            }
+                        });
+
+                        if ($bikeModel !== '') {
+                            $comp->where(function ($m) use ($bikeModel) {
+                                $m->whereNull('model_keyword')
+                                    ->orWhere('model_keyword', '')
+                                    ->orWhereRaw("LOWER(?) LIKE CONCAT('%', LOWER(model_keyword), '%')", [$bikeModel]);
+                            });
+                        }
+
+                        if (!is_null($bikeCc)) {
+                            $comp->where(function ($cc) use ($bikeCc) {
+                                $cc->whereNull('engine_capacity_min')
+                                    ->orWhere('engine_capacity_min', '<=', $bikeCc);
+                            })->where(function ($cc) use ($bikeCc) {
+                                $cc->whereNull('engine_capacity_max')
+                                    ->orWhere('engine_capacity_max', '>=', $bikeCc);
+                            });
+                        }
+                    });
+
+                if ($bikeModel !== '') {
+                    $fitQuery->orWhere('parts.oem_compatibility', 'like', "%{$bikeModel}%");
+                } elseif ($bikeBrandName !== '') {
+                    $fitQuery->orWhere('parts.oem_compatibility', 'like', "%{$bikeBrandName}%");
+                }
+            });
+        }
+
+        if ($request->boolean('featured_first', true)) {
+            $query->leftJoin('sellers', 'parts.seller_id', '=', 'sellers.id')
+                ->select('parts.*')
+                ->orderByDesc('sellers.is_featured')
+                ->orderByDesc('parts.id');
+        } else {
+            $query->latest('parts.id');
+        }
+
+        $parts = $query->paginate(min(max((int) $request->integer('per_page', 12), 1), 50));
+
+        return PartResource::collection($parts);
+    }
+
+    /**
+     * Authenticated rider/seller's own listings + active quota summary.
+     */
+    public function myListings(Request $request)
+    {
+        $user = $request->user();
+        $seller = Seller::where('user_id', $user->id)->first();
+
+        if (!$seller) {
+            return response()->json([
+                'data' => [],
+                'meta' => [
+                    'seller_type' => 'none',
+                    'active_count' => 0,
+                    'max_active_listings' => Part::MAX_PERSONAL_ACTIVE_LISTINGS,
+                    'is_unlimited' => $user->isAdmin(),
+                    'can_post' => $user->isAdmin() || $user->canPostMarketplaceListing(),
+                ],
+            ], 200);
+        }
+
+        $parts = Part::with(['seller.user', 'category', 'brand', 'images', 'compatibilities.brand'])
+            ->where('seller_id', $seller->id)
+            ->when($request->filled('status'), fn ($q) => $q->where('status', $request->input('status')))
+            ->latest('id')
+            ->get();
+
+        $isUnlimited = $user->isAdmin() || $seller->isApprovedPartnerShop();
+        $activeCount = $seller->parts()->where('status', 'available')->count();
+
+        return response()->json([
+            'data' => PartResource::collection($parts)->resolve($request),
+            'meta' => [
+                'seller_type' => $seller->seller_type,
+                'active_count' => $activeCount,
+                'max_active_listings' => $isUnlimited ? null : Part::MAX_PERSONAL_ACTIVE_LISTINGS,
+                'is_unlimited' => $isUnlimited,
+                'can_post' => $user->isAdmin() || $seller->isApprovedPartnerShop() || $user->canPostMarketplaceListing(),
+            ],
+        ], 200);
+    }
+
+    public function store(PartRequest $request)
+    {
+        $user = $request->user();
+        $existingSeller = Seller::where('user_id', $user->id)->first();
+
+        $canPostAsAdmin = $user->isAdmin();
+        $canPostAsApprovedShop = $existingSeller && $existingSeller->isApprovedPartnerShop();
+        $canPostAsVerifiedRider = $user->canPostMarketplaceListing();
+
+        if (!$canPostAsAdmin && !$canPostAsApprovedShop && !$canPostAsVerifiedRider) {
+            return response()->json([
+                'message' => 'Complete your profile and verify your government ID before posting on Rider Buy & Sell.',
+                'error_code' => 'RIDER_VERIFICATION_REQUIRED',
+                'rider_verification_status' => $user->riderVerificationStatus(),
+            ], 403);
+        }
+
+        if ($canPostAsAdmin) {
+            $seller = $existingSeller ?? Seller::first();
+            if (!$seller) {
+                $seller = Seller::findOrCreatePersonalForUser($user);
+            }
+        } else {
+            // Auto-creates a personal seller row on the rider's first listing
+            $seller = $existingSeller ?? Seller::findOrCreatePersonalForUser($user);
+        }
+
+        // Anti-loophole cap: max 5 active listings for non-official / personal sellers
+        if (!$canPostAsAdmin && !$seller->isApprovedPartnerShop()) {
+            $activeListingsCount = $seller->parts()->where('status', 'available')->count();
+            if ($activeListingsCount >= Part::MAX_PERSONAL_ACTIVE_LISTINGS) {
+                return response()->json([
+                    'message' => 'Casual riders can have up to ' . Part::MAX_PERSONAL_ACTIVE_LISTINGS . ' active listings at a time. Mark an item as sold, delete one, or upgrade to a Partner Motor Shop for unlimited inventory.',
+                    'error_code' => 'LISTING_LIMIT_REACHED',
+                    'active_count' => $activeListingsCount,
+                    'max_active_listings' => Part::MAX_PERSONAL_ACTIVE_LISTINGS,
+                ], 422);
+            }
+        }
+
+        $fields = $request->safe()->except(['images', 'new_images', 'remove_image_ids', 'primary_image_id']);
+        $fields['seller_id'] = $seller->id;
+        $fields['location'] = $fields['location'] ?? ($user->address ?: $seller->address);
+
+        if (!$canPostAsAdmin && $seller->isPersonalSeller()) {
+            $fields['status'] = 'available';
+            $fields['stock_quantity'] = max(1, (int) ($fields['stock_quantity'] ?? 1));
+        }
+
+        try {
+            $part = Part::storeWithImages($fields, $request->file('images'));
+            $part->load(['seller.user', 'category', 'brand', 'images', 'compatibilities.brand']);
+
+            return response()->json([
+                'message' => 'Listing posted successfully.',
+                'data' => new PartResource($part),
+            ], 201);
+        } catch (Exception $e) {
+            Log::error('Error Listing Part Failed: ' . $e->getMessage());
+
+            return response()->json([
+                'message' => 'Error creating listing.',
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
+            ], 500);
+        }
+    }
+
+    public function show(Request $request, Part $part)
+    {
+        $authUser = $request->user('sanctum');
+        if ($request->filled('motorcycle_id') && $authUser) {
+            $matchedBike = UserMotorcycle::with('brand')
+                ->where('id', $request->integer('motorcycle_id'))
+                ->where('user_id', $authUser->id)
+                ->first();
+
+            if ($matchedBike) {
+                $request->attributes->set('matched_motorcycle', $matchedBike);
+            }
+        }
+
+        $part->load(['seller.user', 'category', 'brand', 'images', 'compatibilities.brand']);
+
+        return new PartResource($part);
+    }
+
+    public function update(PartRequest $request, Part $part)
+    {
+        $this->authorize('update', $part);
+
+        $user = $request->user();
+        $fields = $request->safe()->except(['images', 'new_images', 'remove_image_ids', 'primary_image_id']);
+
+        // Enforce 5-listing cap if a personal seller re-activates a sold listing
+        if (
+            isset($fields['status'])
+            && $fields['status'] === 'available'
+            && $part->status !== 'available'
+            && !$user->isAdmin()
+            && !$part->seller?->isApprovedPartnerShop()
+        ) {
+            $activeCount = $part->seller->parts()->where('status', 'available')->count();
+            if ($activeCount >= Part::MAX_PERSONAL_ACTIVE_LISTINGS) {
+                return response()->json([
+                    'message' => 'You already have ' . Part::MAX_PERSONAL_ACTIVE_LISTINGS . ' active listings. Mark another item as sold before re-listing this one.',
+                    'error_code' => 'LISTING_LIMIT_REACHED',
+                ], 422);
+            }
+        }
+
+        $removeIds = $request->input('remove_image_ids', $request->input('remove_images', []));
+        $removeIds = is_array($removeIds) ? array_map('intval', $removeIds) : [];
+        $newFiles = $request->file('new_images') ?? $request->file('images') ?? [];
+        if (!is_array($newFiles)) {
+            $newFiles = $newFiles ? [$newFiles] : [];
+        }
+
+        // Enforce max 5 total images per listing
+        $existingCount = $part->images()->count();
+        $removableCount = empty($removeIds) ? 0 : $part->images()->whereIn('id', $removeIds)->count();
+        if (($existingCount - $removableCount + count($newFiles)) > Part::MAX_IMAGES_PER_LISTING) {
+            return response()->json([
+                'message' => 'Each listing can have at most ' . Part::MAX_IMAGES_PER_LISTING . ' photos.',
+            ], 422);
+        }
 
         try {
             $part->updateWithImages(
-                $request->validated(),
-                $request->file('images'),
-                $request->remove_images,
-                $request->primary_image_id
+                $fields,
+                $newFiles,
+                $removeIds,
+                $request->input('primary_image_id')
             );
 
-            return response()->json([
-                'message' => 'Parts Updated Successfully',
-                'data' => $part->load('images', 'brand', 'category')
-            ]);
+            $part->load(['seller.user', 'category', 'brand', 'images', 'compatibilities.brand']);
 
-        } catch (Exception $e) {
-            Log::error("Updating Parts Failed: " . $e->getMessage());
             return response()->json([
-                'message' => 'Error Updating Parts',
-                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
+                'message' => 'Listing updated successfully.',
+                'data' => new PartResource($part),
+            ], 200);
+        } catch (Exception $e) {
+            Log::error('Updating Part Failed: ' . $e->getMessage());
+
+            return response()->json([
+                'message' => 'Error updating listing.',
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
             ], 500);
         }
     }
 
-
     /**
-     * Remove the specified resource from storage.
+     * Quick status toggle for owners (available <-> sold).
      */
-    public function destroy(string $id)
+    public function updateStatus(Request $request, Part $part)
     {
+        $this->authorize('update', $part);
 
+        $validated = $request->validate([
+            'status' => ['required', 'in:available,sold'],
+        ]);
 
-        $part = Part::with('images')->find($id);
+        $user = $request->user();
 
-        if (!$part) {
-            return response()->json(['message' => "Parts not found"], 404);
+        if (
+            $validated['status'] === 'available'
+            && $part->status !== 'available'
+            && !$user->isAdmin()
+            && !$part->seller?->isApprovedPartnerShop()
+        ) {
+            $activeCount = $part->seller->parts()->where('status', 'available')->count();
+            if ($activeCount >= Part::MAX_PERSONAL_ACTIVE_LISTINGS) {
+                return response()->json([
+                    'message' => 'You already have ' . Part::MAX_PERSONAL_ACTIVE_LISTINGS . ' active listings. Mark another item as sold first.',
+                    'error_code' => 'LISTING_LIMIT_REACHED',
+                ], 422);
+            }
         }
 
-        $seller = Seller::where('user_id', auth()->id())->first();
-
-        if (!$seller || $part->seller_id !== $seller->id) {
-            return response()->json(['message' => 'Unauthorized'], 403);
+        $updates = ['status' => $validated['status']];
+        if ($validated['status'] === 'sold') {
+            $updates['stock_quantity'] = 0;
+        } elseif ((int) $part->stock_quantity === 0) {
+            $updates['stock_quantity'] = 1;
         }
+
+        $part->update($updates);
+        $part->load(['seller.user', 'category', 'brand', 'images', 'compatibilities.brand']);
+
+        return response()->json([
+            'message' => $validated['status'] === 'sold' ? 'Listing marked as sold.' : 'Listing is available again.',
+            'data' => new PartResource($part),
+        ], 200);
+    }
+
+    public function destroy(Part $part)
+    {
+        $this->authorize('delete', $part);
+
+        $part->load('images');
+        $paths = $part->images->pluck('path')->all();
 
         DB::beginTransaction();
 
         try {
-
-            foreach ($part->images as $image) {
-                if (Storage::disk('public')->exists($image->path)) {
-                    Storage::disk('public')->delete($image->path);
-                }
-            }
-
             $part->images()->delete();
             $part->delete();
             DB::commit();
-            return response()->json(['message' => ' Part and associated images deleted successfully', 'data' => $part, 'id' => $id], 200);
+
+            if (!empty($paths)) {
+                Storage::disk('public')->delete($paths);
+            }
+
+            return response()->json([
+                'message' => 'Listing and associated images deleted successfully.',
+                'id' => $part->id,
+            ], 200);
         } catch (Exception $e) {
             DB::rollBack();
-            Log::error("Parts and Associated Media Files Delete Failed: " . $e->getMessage());
-            return response()->json(['message' => ' Deleting Parts Failed', 'error' => $e->getMessage()], 500);
+            Log::error('Delete Part Failed: ' . $e->getMessage());
+
+            return response()->json([
+                'message' => 'Deleting listing failed.',
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
+            ], 500);
         }
     }
 }
