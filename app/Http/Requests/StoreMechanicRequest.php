@@ -41,6 +41,8 @@ class StoreMechanicRequest extends FormRequest
             'longitude' => ['required', 'numeric', 'between:-180,180'],
             'is_24_7' => ['sometimes', 'boolean'],
             'offers_towing' => ['sometimes', 'boolean'],
+            'offers_vulcanizing' => ['sometimes', 'boolean'],
+            'offers_mobile_rescue' => ['sometimes', 'boolean'],
             'gov_id_type' => [
                 'required',
                 'string',
@@ -134,5 +136,21 @@ class StoreMechanicRequest extends FormRequest
                 }
             },
         ];
+    }
+    protected function prepareForValidation(): void
+    {
+        $normalized = [];
+        foreach (['is_24_7', 'offers_towing', 'offers_vulcanizing', 'offers_mobile_rescue'] as $flag) {
+            if ($this->has($flag)) {
+                $parsed = filter_var($this->input($flag), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+                if ($parsed !== null) {
+                    $normalized[$flag] = $parsed;
+                }
+            }
+        }
+
+        if ($normalized !== []) {
+            $this->merge($normalized);
+        }
     }
 }

@@ -18,6 +18,8 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\HtmlString;
 
+
+
 class LtoComplianceResource extends Resource
 {
     protected static ?string $model = LTOCompliance::class;
@@ -90,7 +92,7 @@ class LtoComplianceResource extends Resource
                         ->label('Motorcycle')
                         ->state(function (LTOCompliance $record): string {
                             $bike = $record->user_motorcycle;
-                            if (! $bike) {
+                            if (!$bike) {
                                 return 'Archived / Unavailable';
                             }
 
@@ -100,6 +102,26 @@ class LtoComplianceResource extends Resource
                         ->label('Plate Number')
                         ->copyable()
                         ->weight('bold'),
+                    Infolists\Components\TextEntry::make('mv_file_number')
+                        ->label('MV File Number')
+                        ->copyable()
+                        ->weight('bold')
+                        ->placeholder('—'),
+                    Infolists\Components\TextEntry::make('cr_number')
+                        ->label('CR Number')
+                        ->copyable()
+                        ->placeholder('—'),
+                    Infolists\Components\TextEntry::make('or_number')
+                        ->label('Latest OR Number')
+                        ->copyable()
+                        ->placeholder('—'),
+                    Infolists\Components\TextEntry::make('or_date')
+                        ->label('OR Payment Date')
+                        ->date('M d, Y')
+                        ->placeholder('—'),
+                    Infolists\Components\TextEntry::make('lto_field_office')
+                        ->label('LTO Field Office')
+                        ->placeholder('—'),
                     Infolists\Components\TextEntry::make('engine_number')
                         ->label('Engine Number')
                         ->copyable(),
@@ -109,10 +131,10 @@ class LtoComplianceResource extends Resource
                     Infolists\Components\TextEntry::make('registration_expiry')
                         ->label('Registration Expiry')
                         ->date('M d, Y')
-                        ->color(fn (LTOCompliance $record): string => self::expiryColor($record->registration_expiry)),
+                        ->color(fn(LTOCompliance $record): string => self::expiryColor($record->registration_expiry)),
                     Infolists\Components\TextEntry::make('status')
                         ->badge()
-                        ->color(fn (string $state): string => match ($state) {
+                        ->color(fn(string $state): string => match ($state) {
                             'approved' => 'success',
                             'pending' => 'warning',
                             'rejected' => 'danger',
@@ -126,46 +148,79 @@ class LtoComplianceResource extends Resource
                         ->dateTime('M d, Y h:i A')
                         ->placeholder('—'),
                     Infolists\Components\TextEntry::make('remarks')
-                        ->visible(fn (LTOCompliance $record): bool => filled($record->remarks))
+                        ->visible(fn(LTOCompliance $record): bool => filled($record->remarks))
                         ->columnSpan(2),
                     Infolists\Components\TextEntry::make('rejection_reason')
                         ->label('Rejection Reason')
-                        ->visible(fn (LTOCompliance $record): bool => filled($record->rejection_reason))
+                        ->visible(fn(LTOCompliance $record): bool => filled($record->rejection_reason))
                         ->color('danger')
                         ->columnSpanFull(),
                 ]),
 
-            Infolists\Components\Section::make('Private OR/CR Document')
+            Infolists\Components\Section::make('Private LTO Documents (CR & Official Receipt)')
+                ->description('Verify that the MV File Number and Plate Number match across both the permanent CR and the latest OR.')
                 ->schema([
                     Infolists\Components\TextEntry::make('or_cr_preview')
                         ->label('')
                         ->state(function (LTOCompliance $record): HtmlString {
-                            $path = $record->media->sortByDesc('id')->first()?->file_path
-                                ?? $record->file_path;
+                            $crPath = $record->resolveDocumentPath('cr');
+                            $orPath = $record->resolveDocumentPath('or');
 
-                            if (! filled($path)) {
-                                return new HtmlString('<p class="text-sm text-gray-500">No OR/CR file attached to this submission.</p>');
-                            }
+                            $isLegacyCombined = filled($crPath)
+                                && $crPath === $orPath
+                                && blank($record->cr_file_path)
+                                && blank($record->or_file_path);
 
-                            $url = route('admin.private.lto-document', $record);
-                            $isPdf = str_ends_with(strtolower($path), '.pdf');
+                            $slots = $isLegacyCombined
+                                ? ['cr' => ['label' => 'LEGACY COMBINED OR/CR', 'path' => $crPath]]
+                                : [
+                                    'cr' => ['label' => 'CERTIFICATE OF REGISTRATION (CR)', 'path' => $crPath],
+                                    'or' => ['label' => 'LATEST OFFICIAL RECEIPT (OR)', 'path' => $orPath],
+                                ];
 
-                            if ($isPdf) {
-                                return new HtmlString(<<<HTML
-                                    <div style="display:flex;flex-direction:column;gap:10px;">
-                                        <a href="{$url}" target="_blank" style="display:inline-block;padding:8px 14px;border-radius:8px;background:#1f2937;color:#fff;font-weight:600;font-size:13px;width:fit-content;text-decoration:none;">
-                                            Open OR/CR PDF in New Tab
-                                        </a>
-                                        <iframe src="{$url}" style="width:100%;height:420px;border:1px solid #e5e7eb;border-radius:10px;"></iframe>
-                                    </div>
-                                HTML);
-                            }
+                            $cards = collect($slots)
+                                ->map(function (array $item, string $slot) use ($record): string {
+                                    $label = e($item['label']);
+                                    $path = $item['path'];
 
-                            return new HtmlString(<<<HTML
-                                <a href="{$url}" target="_blank" title="Click to open full resolution">
-                                    <img src="{$url}" alt="Uploaded OR/CR Document" style="max-height:420px;width:100%;object-fit:contain;border-radius:10px;border:1px solid #e5e7eb;background:#111;" />
-                                </a>
-                            HTML);
+                                    if (!filled($path)) {
+                                        return <<<HTML
+                                            <div style="border:1px dashed #d1d5db;border-radius:10px;padding:16px;background:#fafafa;">
+                                                <div style="font-size:11px;font-weight:700;margin-bottom:6px;color:#374151;">{$label}</div>
+                                                <p style="font-size:13px;color:#6b7280;margin:0;">No file uploaded for this slot.</p>
+                                            </div>
+                                        HTML;
+                                    }
+
+                                    $url = route('admin.private.lto-document', [
+                                        'ltoCompliance' => $record->id,
+                                        'slot' => $slot,
+                                    ]);
+                                    $isPdf = str_ends_with(strtolower($path), '.pdf');
+
+                                    $body = $isPdf
+                                        ? <<<HTML
+                                            <a href="{$url}" target="_blank" rel="noopener" style="display:inline-block;margin-bottom:8px;padding:6px 12px;border-radius:8px;background:#1f2937;color:#fff;font-weight:600;font-size:12px;text-decoration:none;">
+                                                Open PDF in New Tab
+                                            </a>
+                                            <iframe src="{$url}" style="width:100%;height:340px;border:1px solid #e5e7eb;border-radius:8px;"></iframe>
+                                        HTML
+                                        : <<<HTML
+                                            <a href="{$url}" target="_blank" rel="noopener" title="Click to open full resolution">
+                                                <img src="{$url}" alt="{$label}" style="width:100%;max-height:340px;object-fit:contain;border-radius:8px;background:#111;" />
+                                            </a>
+                                        HTML;
+
+                                    return <<<HTML
+                                        <div style="border:1px solid #e5e7eb;border-radius:10px;padding:12px;background:#fafafa;">
+                                            <div style="font-size:11px;font-weight:700;margin-bottom:8px;color:#374151;">{$label}</div>
+                                            {$body}
+                                        </div>
+                                    HTML;
+                                })
+                                ->implode('');
+
+                            return new HtmlString("<div style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;\">{$cards}</div>");
                         }),
                 ]),
         ]);
@@ -185,7 +240,7 @@ class LtoComplianceResource extends Resource
                     ->label('Motorcycle')
                     ->state(function (LTOCompliance $record): string {
                         $bike = $record->user_motorcycle;
-                        if (! $bike) {
+                        if (!$bike) {
                             return 'Archived Bike';
                         }
 
@@ -196,15 +251,26 @@ class LtoComplianceResource extends Resource
                     ->searchable()
                     ->copyable()
                     ->weight('bold'),
+                Tables\Columns\TextColumn::make('mv_file_number')
+                    ->label('MV File / CR #')
+                    ->searchable()
+                    ->copyable()
+                    ->placeholder('—')
+                    ->description(fn(LTOCompliance $record): ?string => $record->cr_number ? "CR: {$record->cr_number}" : null),
+                Tables\Columns\TextColumn::make('or_number')
+                  ->label('Latest OR #')
+                  ->searchable()
+                  ->placeholder('—')
+                  ->description(fn (LTOCompliance $record): ?string => $record->or_date ? 'Paid ' . Carbon::parse($record->or_date)->format('M d, Y') : null),
                 Tables\Columns\TextColumn::make('registration_expiry')
                     ->label('Expiry')
                     ->date('M d, Y')
                     ->sortable()
-                    ->color(fn (LTOCompliance $record): string => self::expiryColor($record->registration_expiry))
-                    ->description(fn (LTOCompliance $record): string => self::expiryHelper($record->registration_expiry)),
+                    ->color(fn(LTOCompliance $record): string => self::expiryColor($record->registration_expiry))
+                    ->description(fn(LTOCompliance $record): string => self::expiryHelper($record->registration_expiry)),
                 Tables\Columns\TextColumn::make('status')
                     ->badge()
-                    ->color(fn (string $state): string => match ($state) {
+                    ->color(fn(string $state): string => match ($state) {
                         'approved' => 'success',
                         'pending' => 'warning',
                         'rejected' => 'danger',
@@ -224,7 +290,7 @@ class LtoComplianceResource extends Resource
                     ]),
                 Tables\Filters\Filter::make('expiring_or_expired')
                     ->label('Expired or Expiring (≤ 30 days)')
-                    ->query(fn (Builder $query): Builder => $query->whereDate('registration_expiry', '<=', now()->addDays(30))),
+                    ->query(fn(Builder $query): Builder => $query->whereDate('registration_expiry', '<=', now()->addDays(30))),
             ])
             ->actions([
                 Tables\Actions\ViewAction::make()->label('Inspect OR/CR'),
@@ -233,7 +299,7 @@ class LtoComplianceResource extends Resource
                     ->label('Approve')
                     ->icon('heroicon-o-check-badge')
                     ->color('success')
-                    ->visible(fn (LTOCompliance $record): bool => $record->isPending())
+                    ->visible(fn(LTOCompliance $record): bool => $record->isPending())
                     ->modalHeading('Approve LTO OR/CR Document?')
                     ->form([
                         Forms\Components\Textarea::make('remarks')
@@ -242,7 +308,7 @@ class LtoComplianceResource extends Resource
                             ->rows(2),
                     ])
                     ->action(function (LTOCompliance $record, array $data): void {
-                        if (! $record->isPending()) {
+                        if (!$record->isPending()) {
                             Notification::make()
                                 ->title("Record already {$record->status}")
                                 ->warning()
@@ -279,7 +345,7 @@ class LtoComplianceResource extends Resource
                     ->label('Reject')
                     ->icon('heroicon-o-x-circle')
                     ->color('danger')
-                    ->visible(fn (LTOCompliance $record): bool => $record->isPending())
+                    ->visible(fn(LTOCompliance $record): bool => $record->isPending())
                     ->modalHeading('Reject LTO OR/CR Submission')
                     ->form([
                         Forms\Components\Textarea::make('rejection_reason')
@@ -293,7 +359,7 @@ class LtoComplianceResource extends Resource
                             ->rows(2),
                     ])
                     ->action(function (LTOCompliance $record, array $data): void {
-                        if (! $record->isPending()) {
+                        if (!$record->isPending()) {
                             Notification::make()
                                 ->title("Record already {$record->status}")
                                 ->warning()
@@ -337,7 +403,7 @@ class LtoComplianceResource extends Resource
 
     private static function expiryColor($expiry): string
     {
-        if (! $expiry) {
+        if (!$expiry) {
             return 'gray';
         }
 
@@ -352,7 +418,7 @@ class LtoComplianceResource extends Resource
 
     private static function expiryHelper($expiry): string
     {
-        if (! $expiry) {
+        if (!$expiry) {
             return 'No expiry date';
         }
 

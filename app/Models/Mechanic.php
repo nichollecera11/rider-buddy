@@ -26,6 +26,8 @@ class Mechanic extends Model
         'service_fee_starts_at',
         'is_24_7',
         'offers_towing',
+        'offers_vulcanizing',
+        'offers_mobile_rescue',
         'is_verified',
         'verification_status',
         'gov_id_type',
@@ -35,11 +37,18 @@ class Mechanic extends Model
         'rejection_reason',
     ];
 
+    protected $attributes = [
+        'offers_vulcanizing' => false,
+        'offers_mobile_rescue' => true,
+    ];
+
     protected $casts = [
         'is_verified' => 'boolean',
         'is_available' => 'boolean',
         'is_24_7' => 'boolean',
         'offers_towing' => 'boolean',
+        'offers_vulcanizing' => 'boolean',
+        'offers_mobile_rescue' => 'boolean',
         'verified_at' => 'datetime',
         'phone_verified_at' => 'datetime',
 

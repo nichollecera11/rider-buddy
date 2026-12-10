@@ -176,6 +176,17 @@ class MechanicController extends Controller
                     $request->offers_towing,
                     fn($q) => $q->where('offers_towing', true)
                 )
+                ->when(
+                    $request->boolean('offers_vulcanizing'),
+                    fn($q) => $q->where('offers_vulcanizing', true)
+                )
+                ->when(
+                    $request->has('offers_mobile_rescue'),
+                    fn($q) => $q->where(
+                        'offers_mobile_rescue',
+                        $request->boolean('offers_mobile_rescue')
+                    )
+                )
                 ->when($request->emergency_vulcanizing, function ($q) {
                     $q->where('specialization', 'like', '%Vulcanizing%')
                         ->where('is_24_7', true)
@@ -242,6 +253,8 @@ class MechanicController extends Controller
                 'is_available' => $request->boolean('is_available', true),
                 'is_24_7' => $request->boolean('is_24_7'),
                 'offers_towing' => $request->boolean('offers_towing'),
+                'offers_vulcanizing' => $request->boolean('offers_vulcanizing'),
+                'offers_mobile_rescue' => $request->boolean('offers_mobile_rescue', true),
             ]);
 
             foreach (self::MEDIA_UPLOADS as $field => $config) {

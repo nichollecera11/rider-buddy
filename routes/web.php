@@ -1,49 +1,21 @@
 <?php
 
-use App\Models\MechanicMedia;
-use App\Models\WalletTopupRequest;
-use Illuminate\Filesystem\FilesystemAdapter;
-use Illuminate\Http\Request;
+use App\Http\Controllers\Admin\AdminPrivateFileController;
 use Illuminate\Support\Facades\Route;
-use Illuminate\Support\Facades\Storage;
-use App\Models\LTOCompliance;
 
-Route::get('/', function () {
-    return view('welcome');
-});
+Route::view('/', 'welcome');
 
 Route::middleware(['auth'])->prefix('admin/private-files')->group(function () {
-    Route::get('/media/{media}', function (Request $request, MechanicMedia $media) {
-        abort_unless($request->user()?->isAdmin(), 403);
+    Route::get('/media/{media}', [AdminPrivateFileController::class, 'mechanicMedia'])
+        ->name('admin.private.media');
 
-        /** @var FilesystemAdapter $storage */
-        $storage = Storage::disk($media->disk());
-        abort_unless($storage->exists($media->file_path), 404);
+    Route::get('/topup-receipt/{topup}', [AdminPrivateFileController::class, 'topupReceipt'])
+        ->name('admin.private.topup-receipt');
 
-        return $storage->response($media->file_path);
-    })->name('admin.private.media');
+    Route::get('/rider-id/{user}/{slot}', [AdminPrivateFileController::class, 'riderId'])
+        ->whereIn('slot', ['front', 'back', 'selfie'])
+        ->name('admin.private.rider-id');
 
-    Route::get('/topup-receipt/{topup}', function (Request $request, WalletTopupRequest $topup) {
-        abort_unless($request->user()?->isAdmin(), 403);
-
-        /** @var FilesystemAdapter $storage */
-        $storage = Storage::disk('private');
-        abort_unless($storage->exists($topup->receipt_image_path), 404);
-
-        return $storage->response($topup->receipt_image_path);
-    })->name('admin.private.topup-receipt');
-    Route::get('/lto-document/{ltoCompliance}', function (Request $request, LTOCompliance $ltoCompliance) {
-        abort_unless($request->user()?->isAdmin(), 403);
-
-        $path = $ltoCompliance->media()->latest('id')->value('file_path')
-            ?? $ltoCompliance->file_path;
-
-        abort_unless(filled($path), 404);
-
-        /** @var FilesystemAdapter $storage */
-        $storage = Storage::disk('private');
-        abort_unless($storage->exists($path), 404);
-
-        return $storage->response($path);
-    })->name('admin.private.lto-document');
+    Route::get('/lto-document/{ltoCompliance}/{slot?}', [AdminPrivateFileController::class, 'ltoDocument'])
+        ->name('admin.private.lto-document');
 });

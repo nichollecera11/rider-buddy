@@ -43,6 +43,8 @@ class UpdateMechanicRequest extends FormRequest
             ],
             'is_24_7' => ['sometimes', 'boolean'],
             'offers_towing' => ['sometimes', 'boolean'],
+            'offers_vulcanizing' => ['sometimes', 'boolean'],
+            'offers_mobile_rescue' => ['sometimes', 'boolean'],
 
             'gov_id_type' => [
                 'sometimes',
@@ -141,5 +143,21 @@ class UpdateMechanicRequest extends FormRequest
                 }
             },
         ];
+    }
+    protected function prepareForValidation(): void
+    {
+        $normalized = [];
+        foreach (['is_available', 'is_24_7', 'offers_towing', 'offers_vulcanizing', 'offers_mobile_rescue'] as $flag) {
+            if ($this->has($flag)) {
+                $parsed = filter_var($this->input($flag), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+                if ($parsed !== null) {
+                    $normalized[$flag] = $parsed;
+                }
+            }
+        }
+
+        if ($normalized !== []) {
+            $this->merge($normalized);
+        }
     }
 }

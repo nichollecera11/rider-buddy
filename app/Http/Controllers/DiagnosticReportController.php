@@ -68,7 +68,7 @@ class DiagnosticReportController extends Controller
 
             return response()->json([
                 'message' => 'Failed to Retrieve Diagnostic Reports',
-                'error' => env('APP_DEBUG') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
             ], 500);
         }
     }
@@ -115,7 +115,7 @@ class DiagnosticReportController extends Controller
 
             return response()->json([
                 'message' => 'Error creating diagnostic report',
-                'error' => env('APP_DEBUG') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
             ], 500);
         }
     }
@@ -137,7 +137,7 @@ class DiagnosticReportController extends Controller
             Log::error("Diagnostic Report Show Error [ID: {$diagnostic_report->id}]: " . $e->getMessage());
             return response()->json([
                 'message' => 'Failed to retrieve Diagnostic Report',
-                'error' => env('APP_DEBUG') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
             ], 500);
         }
     }
@@ -172,7 +172,7 @@ class DiagnosticReportController extends Controller
 
             return response()->json([
                 'message' => 'Failed to Update Diagnostic Report',
-                'error' => env('APP_DEBUG') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
             ], 500);
         }
     }
@@ -198,7 +198,7 @@ class DiagnosticReportController extends Controller
 
             return response()->json([
                 'message' => 'Delete Diagnostic Report Failed',
-                'error' => env('APP_DEBUG') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
             ], 500);
         }
     }

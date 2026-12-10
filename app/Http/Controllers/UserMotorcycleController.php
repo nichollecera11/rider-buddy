@@ -137,7 +137,7 @@ class UserMotorcycleController extends Controller
             Log::error("UserMotorcycle Show Error: " . $e->getMessage());
             return response()->json([
                 'message' => 'Failed to show Motorcycle',
-                'error' => env('APP_DEBUG') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
             ], 500);
         }
     }
@@ -177,7 +177,7 @@ class UserMotorcycleController extends Controller
             Log::error("UserMotorcycle Update Error: " . $e->getMessage());
             return response()->json([
                 'message' => 'Update Failed',
-                'error' => env('APP_DEBUG') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
             ], 500);
         }
     }
@@ -243,7 +243,7 @@ class UserMotorcycleController extends Controller
 
             return response()->json([
                 'message' => 'Motorcycle Delete Failed',
-                'error' => env('APP_DEBUG') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
             ], 500);
         }
     }

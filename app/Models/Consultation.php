@@ -22,6 +22,7 @@ class Consultation extends Model
         'agreed_diagnostic_fee',
         'estimated_repair_costs',
         'payment_status',
+        'payment_method',
         'status',
         'cancelled_by',
         'cancellation_reason',

@@ -15,6 +15,8 @@ use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\HtmlString;
+use Illuminate\Database\Eloquent\Model;
+
 
 class MechanicResource extends Resource
 {
@@ -23,10 +25,19 @@ class MechanicResource extends Resource
     protected static ?string $navigationGroup = 'God Mode Operations';
     protected static ?string $navigationLabel = 'Mechanic KYC & Roster';
     protected static ?int $navigationSort = 1;
-    
+
     public static function canCreate(): bool
     {
         return false;
+    }
+    public static function canViewAny(): bool
+    {
+        return Auth::user()?->isAdmin() ?? false;
+    }
+
+    public static function canView(Model $record): bool
+    {
+        return Auth::user()?->isAdmin() ?? false;
     }
 
     public static function infolist(Infolist $infolist): Infolist
@@ -52,19 +63,33 @@ class MechanicResource extends Resource
                         ->label('Service Starts At')
                         ->money('PHP')
                         ->placeholder('Not set'),
+                    Infolists\Components\IconEntry::make('offers_vulcanizing')
+                        ->label('Offers Vulcanizing')
+                        ->boolean(),
+                    Infolists\Components\IconEntry::make('offers_mobile_rescue')
+                        ->label('Mobile Rescue')
+                        ->boolean(),
                     Infolists\Components\IconEntry::make('is_24_7')
                         ->label('24/7 Emergency')
                         ->boolean(),
                     Infolists\Components\IconEntry::make('offers_towing')
                         ->label('Offers Towing')
                         ->boolean(),
+                    Infolists\Components\TextEntry::make('phone_verified_at')
+                        ->label('Phone OTP')
+                        ->state(fn(Mechanic $record): string => $record->phone_verified_at
+                            ? 'Verified (' . $record->phone_verified_at->format('M d, Y') . ')'
+                            : 'Unverified')
+                        ->badge()
+                        ->color(fn(Mechanic $record): string => $record->phone_verified_at ? 'success' : 'danger'),
                     Infolists\Components\TextEntry::make('gov_id_type')->label('ID Type')->badge(),
                     Infolists\Components\TextEntry::make('verification_status')
                         ->badge()
-                        ->color(fn (string $state): string => match ($state) {
+                        ->color(fn(string $state): string => match ($state) {
                             'approved' => 'success',
                             'pending' => 'warning',
-                            'rejected' => 'danger',
+                            'suspended' => 'danger',
+                            'rejected' => 'gray',
                             default => 'gray',
                         }),
                     Infolists\Components\TextEntry::make('address')->columnSpanFull(),
@@ -73,7 +98,7 @@ class MechanicResource extends Resource
                         ->placeholder('No shop bio provided.')
                         ->columnSpanFull(),
                     Infolists\Components\TextEntry::make('rejection_reason')
-                        ->visible(fn (Mechanic $record) => filled($record->rejection_reason))
+                        ->visible(fn(Mechanic $record) => filled($record->rejection_reason))
                         ->color('danger')
                         ->columnSpanFull(),
                 ]),
@@ -182,7 +207,7 @@ class MechanicResource extends Resource
         ]);
     }
 
-   public static function table(Table $table): Table
+    public static function table(Table $table): Table
     {
         return $table
             ->defaultSort('created_at', 'desc')
@@ -198,15 +223,22 @@ class MechanicResource extends Resource
                     ->label('Wallet')
                     ->money('PHP')
                     ->default(0)
-                    ->color(fn (Mechanic $record): string => $record->wallet?->is_frozen ? 'danger' : 'success'),
+                    ->color(fn(Mechanic $record): string => $record->wallet?->is_frozen ? 'danger' : 'success'),
+                Tables\Columns\IconColumn::make('offers_vulcanizing')->label('Vulcanizing')->boolean(),
+                Tables\Columns\IconColumn::make('offers_mobile_rescue')->label('Mobile')->boolean(),
                 Tables\Columns\IconColumn::make('is_24_7')->label('24/7')->boolean(),
                 Tables\Columns\IconColumn::make('offers_towing')->label('Towing')->boolean(),
+                Tables\Columns\IconColumn::make('phone_verified_at')
+                    ->label('OTP')
+                    ->boolean()
+                    ->state(fn(Mechanic $record): bool => filled($record->phone_verified_at)),
                 Tables\Columns\TextColumn::make('verification_status')
                     ->badge()
-                    ->color(fn (string $state): string => match ($state) {
+                    ->color(fn(string $state): string => match ($state) {
                         'approved' => 'success',
                         'pending' => 'warning',
-                        'rejected' => 'danger',
+                        'suspended' => 'danger',
+                        'rejected' => 'gray',
                         default => 'gray',
                     }),
                 Tables\Columns\IconColumn::make('is_available')->label('Online')->boolean(),
@@ -218,7 +250,10 @@ class MechanicResource extends Resource
                         'pending' => 'Pending Review',
                         'approved' => 'Approved',
                         'rejected' => 'Rejected',
+                        'suspended' => 'Suspended',
                     ]),
+                Tables\Filters\TernaryFilter::make('offers_vulcanizing')->label('Offers Vulcanizing'),
+                Tables\Filters\TernaryFilter::make('offers_mobile_rescue')->label('Mobile Rescue'),
                 Tables\Filters\TernaryFilter::make('is_24_7')->label('24/7 Service'),
                 Tables\Filters\TernaryFilter::make('offers_towing')->label('Offers Towing'),
             ])
@@ -238,7 +273,7 @@ class MechanicResource extends Resource
             ->label('Edit Shop')
             ->icon('heroicon-o-pencil-square')
             ->color('gray')
-            ->fillForm(fn (Mechanic $record): array => [
+            ->fillForm(fn(Mechanic $record): array => [
                 'shop_name' => $record->shop_name,
                 'specialization' => $record->specialization,
                 'address' => $record->address,
@@ -248,6 +283,8 @@ class MechanicResource extends Resource
                 'emergency_contact' => $record->emergency_contact,
                 'years_experience' => $record->years_experience,
                 'bio' => $record->bio,
+                'offers_vulcanizing' => (bool) $record->offers_vulcanizing,
+                'offers_mobile_rescue' => (bool) $record->offers_mobile_rescue,
                 'is_24_7' => (bool) $record->is_24_7,
                 'offers_towing' => (bool) $record->offers_towing,
             ])
@@ -292,6 +329,11 @@ class MechanicResource extends Resource
                     ->maxLength(1000)
                     ->rows(3),
                 Forms\Components\Grid::make(2)->schema([
+                    Forms\Components\Toggle::make('offers_vulcanizing')
+                        ->label('Offers Vulcanizing / Tire Repair'),
+                    Forms\Components\Toggle::make('offers_mobile_rescue')
+                        ->label('Roadside Mobile Rescue')
+                        ->helperText('Turn off for Walk-In Shop Only.'),
                     Forms\Components\Toggle::make('is_24_7')->label('24/7 Emergency Service'),
                     Forms\Components\Toggle::make('offers_towing')->label('Offers Towing / Recovery'),
                 ]),
@@ -307,6 +349,8 @@ class MechanicResource extends Resource
                     'emergency_contact',
                     'years_experience',
                     'bio',
+                    'offers_vulcanizing',
+                    'offers_mobile_rescue',
                     'is_24_7',
                     'offers_towing',
                 ];
@@ -335,7 +379,7 @@ class MechanicResource extends Resource
             ->label('Wallet')
             ->icon('heroicon-o-wallet')
             ->color('warning')
-            ->fillForm(fn (Mechanic $record): array => [
+            ->fillForm(fn(Mechanic $record): array => [
                 'operation' => 'credit',
                 'type' => 'admin_adjustment',
                 'is_frozen' => (bool) ($record->wallet?->is_frozen ?? false),
@@ -358,14 +402,14 @@ class MechanicResource extends Resource
                         'refund' => 'Fee Refund',
                     ])
                     ->default('admin_adjustment')
-                    ->visible(fn (Forms\Get $get): bool => $get('operation') !== 'freeze_toggle'),
+                    ->visible(fn(Forms\Get $get): bool => $get('operation') !== 'freeze_toggle'),
                 Forms\Components\TextInput::make('amount')
                     ->label('Amount (PHP)')
                     ->numeric()
                     ->minValue(1)
                     ->maxValue(50000)
-                    ->required(fn (Forms\Get $get): bool => $get('operation') !== 'freeze_toggle')
-                    ->visible(fn (Forms\Get $get): bool => $get('operation') !== 'freeze_toggle'),
+                    ->required(fn(Forms\Get $get): bool => $get('operation') !== 'freeze_toggle')
+                    ->visible(fn(Forms\Get $get): bool => $get('operation') !== 'freeze_toggle'),
                 Forms\Components\Toggle::make('is_frozen')
                     ->label('Freeze Wallet (Blocks Go Online)')
                     ->helperText('Freezing immediately sets the mechanic offline.'),
@@ -417,7 +461,7 @@ class MechanicResource extends Resource
             ->label('Approve')
             ->icon('heroicon-o-check-circle')
             ->color('success')
-            ->visible(fn (Mechanic $record): bool => $record->verification_status !== 'approved')
+            ->visible(fn(Mechanic $record): bool => $record->verification_status !== 'approved')
             ->requiresConfirmation()
             ->modalHeading('Approve Mechanic & Grant ₱200 Launch Bonus?')
             ->action(function (Mechanic $record): void {
@@ -456,7 +500,7 @@ class MechanicResource extends Resource
             ->label('Reject')
             ->icon('heroicon-o-x-circle')
             ->color('danger')
-            ->visible(fn (Mechanic $record): bool => $record->verification_status === 'pending')
+            ->visible(fn(Mechanic $record): bool => $record->verification_status === 'pending')
             ->form([
                 Forms\Components\Textarea::make('rejection_reason')
                     ->label('Reason shown to applicant')
@@ -494,7 +538,7 @@ class MechanicResource extends Resource
             ->label('Suspend')
             ->icon('heroicon-o-no-symbol')
             ->color('danger')
-            ->visible(fn (Mechanic $record): bool => $record->verification_status === 'approved')
+            ->visible(fn(Mechanic $record): bool => $record->verification_status === 'approved')
             ->form([
                 Forms\Components\Textarea::make('reason')
                     ->label('Suspension Reason')
@@ -507,7 +551,7 @@ class MechanicResource extends Resource
                 $record->update([
                     'is_verified' => false,
                     'is_available' => false,
-                    'verification_status' => 'rejected',
+                    'verification_status' => 'suspended',
                     'rejection_reason' => 'Suspended by Admin: ' . $data['reason'],
                 ]);
 

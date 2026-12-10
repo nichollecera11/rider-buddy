@@ -79,7 +79,7 @@ class ConsultationController extends Controller
             Log::error('Consultation Index Error: ' . $e->getMessage());
             return response()->json([
                 'message' => 'Failed to Retrieve Consultations',
-                'error' => env('APP_DEBUG') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
             ], 500);
         }
     }
@@ -146,15 +146,15 @@ class ConsultationController extends Controller
                     ];
                 }
 
-                if ((int) $mechanic->user_id === $userId) {
-                    return [
-                        'self_booking' => true,
-                    ];
-                }
-
                 if (!$mechanic) {
                     return [
                         'ineligible_mechanic' => true,
+                    ];
+                }
+
+                if ((int) $mechanic->user_id === $userId) {
+                    return [
+                        'self_booking' => true,
                     ];
                 }
 
@@ -164,6 +164,7 @@ class ConsultationController extends Controller
                     'agreed_diagnostic_fee' => $mechanic->diagnostic_fee_base,
                     'status' => 'pending',
                     'payment_status' => 'pending',
+                    'payment_method' => $request->input('payment_method') ?: 'cash',
                     'verification_otp' => Consultation::generateVerificationOtp(),
                     'verification_otp_created_at' => now(),
                 ]);

@@ -148,7 +148,7 @@ class MaintenanceLogController extends Controller
             Log::error("Maintenance Log Error [ID: {$maintenanceLog->id}]: " . $e->getMessage());
             return response()->json([
                 'message' => 'Failed to Retrieve Maintenance Log',
-                'error' => env('APP.DEBUG') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
             ], 500);
         }
     }

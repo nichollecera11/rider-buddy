@@ -18,11 +18,22 @@ class StoreLTOComplianceRequest extends FormRequest
             ->where(fn($q) => $q->whereIn('status', ['pending', 'approved']));
 
         return [
-            'plate_number' => ['required', 'string', $activeUnique('plate_number')],
-            'engine_number' => ['required', 'string', $activeUnique('engine_number')],
-            'chassis_number' => ['required', 'string', $activeUnique('chassis_number')],
+            // Certificate of Registration (CR)
+            'mv_file_number' => ['required', 'string', 'max:30', $activeUnique('mv_file_number')],
+            'cr_number' => ['required', 'string', 'max:50'],
+            'plate_number' => ['required', 'string', 'max:30', $activeUnique('plate_number')],
+            'engine_number' => ['required', 'string', 'max:60', $activeUnique('engine_number')],
+            'chassis_number' => ['required', 'string', 'max:60', $activeUnique('chassis_number')],
+
+            // Official Receipt (OR)
+            'or_number' => ['required', 'string', 'max:50'],
+            'or_date' => ['required', 'date', 'before_or_equal:today'],
             'registration_expiry' => ['required', 'date', 'after:today'],
-            'file' => ['required', 'image', 'mimes:jpeg,png,jpg', 'max:5120'],
+            'lto_field_office' => ['nullable', 'string', 'max:120'],
+
+            // Separate Private Photos (CR + Latest OR)
+            'cr_file' => ['required', 'image', 'mimes:jpeg,png,jpg,webp', 'max:5120', 'dimensions:min_width=400,min_height=300'],
+            'or_file' => ['required', 'image', 'mimes:jpeg,png,jpg,webp', 'max:5120', 'dimensions:min_width=400,min_height=300'],
         ];
     }
 }
