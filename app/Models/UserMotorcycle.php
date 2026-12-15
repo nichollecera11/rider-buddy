@@ -76,4 +76,13 @@ class UserMotorcycle extends Model
     {
         return $this->hasMany(PersonalMaintenanceEntry::class);
     }
+    public function ltoCompliances()
+    {
+        return $this->hasMany(LTOCompliance::class, 'user_motorcycle_id');
+    }
+
+    public function maintenanceLogs()
+    {
+        return $this->hasMany(MaintenanceLog::class, 'user_motorcycle_id');
+    }
 }

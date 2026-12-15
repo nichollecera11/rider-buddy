@@ -16,6 +16,8 @@ class Part extends Model
 
     public const MAX_PERSONAL_ACTIVE_LISTINGS = 5;
     public const MAX_IMAGES_PER_LISTING = 5;
+    public const LISTING_TYPE_PART = 'part';
+    public const LISTING_TYPE_MOTORCYCLE = 'motorcycle';
 
     protected $fillable = [
         'seller_id',
@@ -38,6 +40,13 @@ class Part extends Model
         'location',
         'status',
         'main_image',
+        'listing_type',
+        'year_model',
+        'odometer_km',
+        'engine_cc',
+        'transmission',
+        'papers_status',
+        'user_motorcycle_id',
     ];
 
     protected $casts = [
@@ -46,6 +55,10 @@ class Part extends Model
         'is_negotiable' => 'boolean',
         'is_universal' => 'boolean',
         'is_open_for_swap' => 'boolean',
+        'year_model' => 'integer',
+        'odometer_km' => 'integer',
+        'engine_cc' => 'integer',
+        'user_motorcycle_id' => 'integer',
     ];
 
     protected static function boot()
@@ -106,14 +119,7 @@ class Part extends Model
         $pathsToDeleteAfterCommit = [];
 
         try {
-            $updated = DB::transaction(function () use (
-                $data,
-                $newImages,
-                $removeImageIds,
-                $primaryImageId,
-                &$newStoredPaths,
-                &$pathsToDeleteAfterCommit
-            ) {
+            $updated = DB::transaction(function () use ($data, $newImages, $removeImageIds, $primaryImageId, &$newStoredPaths, &$pathsToDeleteAfterCommit) {
                 if (!empty($data)) {
                     $this->update($data);
                 }
@@ -188,6 +194,15 @@ class Part extends Model
     {
         return $this->belongsTo(Brand::class);
     }
+    public function isMotorcycle(): bool
+    {
+        return ($this->listing_type ?? self::LISTING_TYPE_PART) === self::LISTING_TYPE_MOTORCYCLE;
+    }
+
+    public function userMotorcycle()
+    {
+        return $this->belongsTo(UserMotorcycle::class);
+    }
 
     public function images()
     {
@@ -206,6 +221,10 @@ class Part extends Model
 
     public function fitsMotorcycle(?UserMotorcycle $bike): bool
     {
+        if (!$bike || $this->isMotorcycle()) {
+            return false;
+        }
+
         if (!$bike) {
             return false;
         }

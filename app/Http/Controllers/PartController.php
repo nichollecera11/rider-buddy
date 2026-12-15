@@ -31,7 +31,7 @@ class PartController extends Controller
             }
         }
 
-        $query = Part::with(['seller.user', 'category', 'brand', 'images', 'compatibilities.brand']);
+        $query = Part::with($this->listingRelations());
 
         // Hide sold items from the public storefront unless explicitly requested
         if (!$request->boolean('include_sold') && !$request->filled('status')) {
@@ -46,6 +46,11 @@ class PartController extends Controller
             $query->whereHas('seller', fn ($s) => $s->where('seller_type', Seller::TYPE_PARTNER_SHOP));
         } elseif ($listingSource === 'rider') {
             $query->whereHas('seller', fn ($s) => $s->where('seller_type', Seller::TYPE_PERSONAL));
+        }
+        // Filter by listing_type: part | motorcycle
+        $listingType = $request->input('listing_type');
+        if (in_array($listingType, [Part::LISTING_TYPE_PART, Part::LISTING_TYPE_MOTORCYCLE], true)) {
+            $query->where('parts.listing_type', $listingType);
         }
 
         if ($request->boolean('is_open_for_swap')) {
@@ -86,6 +91,7 @@ class PartController extends Controller
         });
 
         if ($matchedBike && $request->boolean('only_fits')) {
+            $query->where('parts.listing_type', Part::LISTING_TYPE_PART);
             $bikeModel = trim((string) $matchedBike->model);
             $bikeBrandId = $matchedBike->brand_id;
             $bikeBrandName = trim((string) ($matchedBike->brand?->name ?? ''));
@@ -163,7 +169,7 @@ class PartController extends Controller
             ], 200);
         }
 
-        $parts = Part::with(['seller.user', 'category', 'brand', 'images', 'compatibilities.brand'])
+        $parts = Part::with($this->listingRelations())
             ->where('seller_id', $seller->id)
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->input('status')))
             ->latest('id')
@@ -228,6 +234,23 @@ class PartController extends Controller
         $fields['seller_id'] = $seller->id;
         $fields['location'] = $fields['location'] ?? ($user->address ?: $seller->address);
 
+        if (!empty($fields['user_motorcycle_id'])) {
+            $ownsBike = UserMotorcycle::where('id', $fields['user_motorcycle_id'])
+                ->where('user_id', $user->id)
+                ->exists();
+
+            if (!$ownsBike && !$canPostAsAdmin) {
+                return response()->json([
+                    'message' => 'You can only link a motorcycle from your own garage.',
+                ], 422);
+            }
+        }
+
+        if (($fields['listing_type'] ?? Part::LISTING_TYPE_PART) === Part::LISTING_TYPE_MOTORCYCLE) {
+            $fields['stock_quantity'] = 1;
+            $fields['is_universal'] = false;
+        }
+
         if (!$canPostAsAdmin && $seller->isPersonalSeller()) {
             $fields['status'] = 'available';
             $fields['stock_quantity'] = max(1, (int) ($fields['stock_quantity'] ?? 1));
@@ -235,7 +258,7 @@ class PartController extends Controller
 
         try {
             $part = Part::storeWithImages($fields, $request->file('images'));
-            $part->load(['seller.user', 'category', 'brand', 'images', 'compatibilities.brand']);
+            $part->load($this->listingRelations());
 
             return response()->json([
                 'message' => 'Listing posted successfully.',
@@ -265,7 +288,7 @@ class PartController extends Controller
             }
         }
 
-        $part->load(['seller.user', 'category', 'brand', 'images', 'compatibilities.brand']);
+        $part->load($this->listingRelations());
 
         return new PartResource($part);
     }
@@ -276,6 +299,18 @@ class PartController extends Controller
 
         $user = $request->user();
         $fields = $request->safe()->except(['images', 'new_images', 'remove_image_ids', 'primary_image_id']);
+
+        if (!empty($fields['user_motorcycle_id'])) {
+            $ownsBike = UserMotorcycle::where('id', $fields['user_motorcycle_id'])
+                ->where('user_id', $user->id)
+                ->exists();
+
+            if (!$ownsBike && !$user->isAdmin()) {
+                return response()->json([
+                    'message' => 'You can only link a motorcycle from your own garage.',
+                ], 422);
+            }
+        }
 
         // Enforce 5-listing cap if a personal seller re-activates a sold listing
         if (
@@ -318,7 +353,7 @@ class PartController extends Controller
                 $request->input('primary_image_id')
             );
 
-            $part->load(['seller.user', 'category', 'brand', 'images', 'compatibilities.brand']);
+            $part->load($this->listingRelations());
 
             return response()->json([
                 'message' => 'Listing updated successfully.',
@@ -370,7 +405,7 @@ class PartController extends Controller
         }
 
         $part->update($updates);
-        $part->load(['seller.user', 'category', 'brand', 'images', 'compatibilities.brand']);
+        $part->load($this->listingRelations());
 
         return response()->json([
             'message' => $validated['status'] === 'sold' ? 'Listing marked as sold.' : 'Listing is available again.',
@@ -409,5 +444,18 @@ class PartController extends Controller
                 'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
             ], 500);
         }
+    }
+    private function listingRelations(): array
+    {
+        return [
+            'seller.user',
+            'category',
+            'brand',
+            'images',
+            'compatibilities.brand',
+            'userMotorcycle' => fn ($q) => $q
+                ->with(['ltoCompliances' => fn ($lto) => $lto->where('status', 'approved')->latest('verified_at')])
+                ->withCount(['maintenanceLogs', 'personalMaintenanceEntries']),
+        ];
     }
 }

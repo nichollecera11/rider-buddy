@@ -53,6 +53,7 @@ class PartOrderController extends Controller
                     'items' => ['This is a rider listing. Contact the seller directly to arrange a meetup or swap.'],
                 ]);
             }
+
             $subtotal = 0.0;
             $lineRows = [];
 
@@ -60,6 +61,12 @@ class PartOrderController extends Controller
                 /** @var Part|null $part */
                 $part = $parts->get($item['part_id']);
                 $qty = (int) $item['quantity'];
+
+                if ($part->isMotorcycle()) {
+                    return response()->json([
+                        'message' => 'Motorcycles are purchased via direct chat and meetup. Message the seller instead.',
+                    ], 422);
+                }
 
                 if (!$part || $part->status !== 'available') {
                     throw ValidationException::withMessages([
