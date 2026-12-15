@@ -11,6 +11,8 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
+use App\Http\Requests\ScanLtoDocumentRequest;
+use App\Services\LtoOcr\LtoDocumentParserInterface;
 
 class LTOComplianceController extends Controller
 {
@@ -45,12 +47,41 @@ class LTOComplianceController extends Controller
         }
     }
 
-    /**
-     * Show the form for creating a new resource.
-     */
-    public function create()
+    public function scan(ScanLtoDocumentRequest $request, LtoDocumentParserInterface $parser)
     {
-        //
+        $fields = $request->validated();
+
+        try {
+            $result = $parser->parse(
+                $request->file('file'),
+                $fields['document_type'],
+            );
+
+            if ($result->isRejected()) {
+                return response()->json([
+                    'message' => $result->rejectionReason ?? 'Document photo could not be read clearly.',
+                    'code' => $result->rejectionCode(),
+                    'data' => $result->toArray(),
+                ], 422);
+            }
+
+            return response()->json([
+                'message' => 'LTO document scanned successfully. Please review the auto-filled fields.',
+                'data' => $result->toArray(),
+            ], 200);
+        } catch (\RuntimeException $e) {
+            return response()->json([
+                'message' => $e->getMessage(),
+                'code' => 'SCAN_PROVIDER_ERROR',
+            ], 502);
+        } catch (\Throwable $e) {
+            Log::error('LTO Document Scan Error: ' . $e->getMessage());
+
+            return response()->json([
+                'message' => 'Unable to scan document right now. You can still enter details manually.',
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
+            ], 500);
+        }
     }
 
     /**
@@ -196,7 +227,12 @@ class LTOComplianceController extends Controller
             return response()->json(['message' => 'Document image not found'], 404);
         }
 
-        return response()->file(Storage::disk('private')->path($path));
+        /** @var \Illuminate\Filesystem\FilesystemAdapter $disk */
+        $disk = Storage::disk('private');
+
+        return $disk->response($path, null, [
+            'Cache-Control' => 'private, no-store, max-age=0',
+        ]);
     }
 
     //Admin Verification

@@ -17,6 +17,7 @@ class UserMotorcycle extends Model
 
     protected $fillable = [
         'user_id',
+        'nickname',
         'brand_id',
         'model',
         'year_model',

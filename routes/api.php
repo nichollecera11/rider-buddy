@@ -23,6 +23,9 @@ use App\Http\Controllers\SellerController;
 use App\Http\Controllers\UserMotorcycleController;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\AuthOtpController;
+use App\Http\Controllers\ConversationController;
+use App\Http\Controllers\DeviceTokenController;
+use App\Http\Controllers\MessageController;
 /*
 |--------------------------------------------------------------------------
 | 1. Public Routes (No Authentication Required)
@@ -40,6 +43,7 @@ Route::apiResource('brands', BrandController::class)->only(['index']);
 Route::apiResource('reviews', ReviewController::class)->only(['index', 'show']);
 Route::post('/auth/otp/send', [AuthOtpController::class, 'send'])->middleware('throttle:10,1');
 Route::post('/auth/otp/verify', [AuthOtpController::class, 'verify'])->middleware('throttle:20,1');
+Route::post('/auth/password/reset', [AuthController::class, 'resetPassword'])->middleware('throttle:10,1');
 Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:10,1');
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:15,1');
 
@@ -90,12 +94,14 @@ Route::middleware(['auth:sanctum', 'not.banned'])->group(function () {
     // --- Rider Garage & LTO Compliance ---
     Route::get('user-motorcycles/archived', [UserMotorcycleController::class, 'archived']);
     Route::get('user-motorcycles/archived/{id}', [UserMotorcycleController::class, 'showArchived']);
+    Route::post('/user-motorcycles/archived/{id}/restore', [UserMotorcycleController::class, 'restore']);
     Route::apiResource('user-motorcycles', UserMotorcycleController::class);
 
     Route::apiResource('personal-maintenance-entries', PersonalMaintenanceEntryController::class);
 
     Route::prefix('lto-compliance')->group(function () {
         Route::get('/', [LTOComplianceController::class, 'index']);
+        Route::post('/scan', [LTOComplianceController::class, 'scan'])->middleware('throttle:10,60');
         Route::post('/{user_motorcycle}', [LTOComplianceController::class, 'store']);
         Route::get('/{lto_compliance}', [LTOComplianceController::class, 'show']);
         Route::get('/{lto_compliance}/image', [LTOComplianceController::class, 'showImage']);
@@ -131,6 +137,22 @@ Route::middleware(['auth:sanctum', 'not.banned'])->group(function () {
     Route::post('/part-orders', [PartOrderController::class, 'store']);
     Route::get('/part-orders/{partOrder}', [PartOrderController::class, 'show']);
     Route::patch('/part-orders/{partOrder}/cancel', [PartOrderController::class, 'cancel']);
+
+    // --- Real-Time Messaging & Push Device Tokens ---
+    Route::get('/conversations', [ConversationController::class, 'index']);
+    Route::post('/conversations/consultation/{consultation}', [ConversationController::class, 'openForConsultation']);
+    Route::post('/conversations/marketplace', [ConversationController::class, 'openForMarketplace']);
+    Route::get('/conversations/{conversation}', [ConversationController::class, 'show']);
+    Route::post('/conversations/{conversation}/read', [ConversationController::class, 'markRead']);
+
+    Route::get('/conversations/{conversation}/messages', [MessageController::class, 'index']);
+    Route::post('/conversations/{conversation}/messages', [MessageController::class, 'store'])
+        ->middleware('throttle:60,1');
+    Route::get('/conversations/{conversation}/messages/{message}/attachment', [MessageController::class, 'attachment']);
+
+    Route::post('/device-tokens', [DeviceTokenController::class, 'store'])
+        ->middleware('throttle:30,1');
+    Route::delete('/device-tokens', [DeviceTokenController::class, 'destroy']);
 });
 
 /*

@@ -46,7 +46,7 @@ class ManageWalletTopupRequests extends ManageRecords
                         ->label('Free Credit Amount (PHP)')
                         ->numeric()
                         ->prefix('₱')
-                        ->default(200)
+                        ->default(100)
                         ->minValue(1)
                         ->maxValue(50000)
                         ->required(),

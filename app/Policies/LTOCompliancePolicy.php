@@ -22,7 +22,9 @@ class LTOCompliancePolicy
      */
     public function view(User $user, LTOCompliance $lTOCompliance): bool
     {
-        return $user->isAdmin() || $lTOCompliance->user_motorcycle->user_id === $user->id;
+        $ownerId = $lTOCompliance->user_motorcycle()->withTrashed()->value('user_id');
+
+        return $user->isAdmin() || $ownerId === $user->id;
     }
 
     /**

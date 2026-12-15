@@ -8,6 +8,9 @@ use Illuminate\Database\SQLiteConnection;
 use App\Contracts\SmsOtpGateway;
 use App\Services\Sms\LogSmsOtpGateway;
 use App\Services\Sms\SemaphoreSmsOtpGateway;
+use App\Services\LtoOcr\GeminiLtoDocumentParser;
+use App\Services\LtoOcr\LtoDocumentParserInterface;
+
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -21,6 +24,13 @@ class AppServiceProvider extends ServiceProvider
             return config('otp.sms_driver') === 'semaphore'
                 ? new SemaphoreSmsOtpGateway()
                 : new LogSmsOtpGateway();
+        });
+        
+        $this->app->bind(LtoDocumentParserInterface::class, function () {
+            return match (config('services.lto_ocr.driver', 'gemini')) {
+                'gemini' => new GeminiLtoDocumentParser(),
+                default => new GeminiLtoDocumentParser(),
+            };
         });
     }
 

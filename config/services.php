@@ -31,4 +31,17 @@ return [
         ],
     ],
 
+    'lto_ocr' => [
+     'driver' => env('LTO_OCR_DRIVER', 'gemini'),
+     'gemini' => [
+         'api_key' => env('GEMINI_API_KEY'),
+         'model' => env('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
+         'fallback_models' => array_filter(array_map(
+             'trim',
+             explode(',', (string) env('GEMINI_FALLBACK_MODELS', 'gemini-3.6-flash,gemini-4-hydrogen'))
+         )),
+         'timeout' => (int) env('GEMINI_TIMEOUT', 45),
+     ],
+ ],
+
 ];

@@ -11,8 +11,7 @@ class AuthOtpController extends Controller
 {
     public function __construct(
         private readonly AuthOtpService $otpService,
-    ) {
-    }
+    ) {}
 
     public function send(Request $request)
     {
@@ -26,7 +25,7 @@ class AuthOtpController extends Controller
 
         $validated = $request->validate([
             'channel' => ['required', Rule::in(['email', 'sms'])],
-            'purpose' => ['sometimes', Rule::in(['register'])],
+            'purpose' => ['sometimes', Rule::in(['register', 'reset_password'])],
             'identifier' => $channel === 'email'
                 ? ['required', 'string', 'email', 'max:255']
                 : ['required', 'string', 'regex:/^(\+?63|0)9\d{9}$/'],
@@ -35,8 +34,10 @@ class AuthOtpController extends Controller
         $purpose = $validated['purpose'] ?? 'register';
         $normalized = $this->otpService->normalizeIdentifier($channel, $validated['identifier']);
 
-        if ($purpose === 'register' && $channel === 'email') {
-            if (User::whereRaw('LOWER(email) = ?', [$normalized])->exists()) {
+        if ($channel === 'email') {
+            $existingUser = User::where('email', $normalized)->first();
+
+            if ($purpose === 'register' && $existingUser) {
                 return response()->json([
                     'message' => 'This email address is already registered.',
                     'errors' => [
@@ -44,15 +45,36 @@ class AuthOtpController extends Controller
                     ],
                 ], 422);
             }
+
+            if ($purpose === 'reset_password') {
+                if (!$existingUser) {
+                    return response()->json([
+                        'message' => 'No account found with this email address.',
+                        'errors' => [
+                            'identifier' => ['No account found with this email address.'],
+                        ],
+                    ], 422);
+                }
+
+                if ($existingUser->is_banned) {
+                    return response()->json([
+                        'message' => 'Your account has been banned.',
+                    ], 403);
+                }
+            }
         }
 
         $data = $this->otpService->send($channel, $normalized, $purpose);
 
+        $message = match (true) {
+            $channel === 'sms' => 'Verification code sent via SMS.',
+            $purpose === 'reset_password' => 'Password reset code sent to your email address.',
+            default => 'Verification code sent to your email address.',
+        };
+
         return response()->json([
             'status' => 'success',
-            'message' => $channel === 'email'
-                ? 'Verification code sent to your email address.'
-                : 'Verification code sent via SMS.',
+            'message' => $message,
             'data' => $data,
         ], 200);
     }
@@ -61,7 +83,7 @@ class AuthOtpController extends Controller
     {
         $validated = $request->validate([
             'channel' => ['required', Rule::in(['email', 'sms'])],
-            'purpose' => ['sometimes', Rule::in(['register'])],
+            'purpose' => ['sometimes', Rule::in(['register', 'reset_password'])],
             'identifier' => ['required', 'string', 'max:255'],
             'otp' => ['required', 'digits:6'],
         ]);

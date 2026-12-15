@@ -143,14 +143,23 @@ class AuthOtpService
         ];
     }
 
-    public function assertVerificationToken(string $channel, string $identifier, string $purpose, string $token): void
-    {
+    public function assertVerificationToken(
+        string $channel,
+        string $identifier,
+        string $purpose,
+        string $token,
+        string $errorField = 'email_verification_token',
+    ): void {
         $normalized = $this->normalizeIdentifier($channel, $identifier);
         $cachedHash = Cache::get($this->verifiedKey($channel, $normalized, $purpose));
 
         if (!is_string($cachedHash) || !Hash::check($token, $cachedHash)) {
+            $message = $purpose === 'reset_password'
+                ? 'Password reset session expired or is invalid. Please request a new code.'
+                : 'Email verification expired or is invalid. Please verify your email again.';
+
             throw ValidationException::withMessages([
-                'email_verification_token' => ['Email verification expired or is invalid. Please verify your email again.'],
+                $errorField => [$message],
             ]);
         }
     }

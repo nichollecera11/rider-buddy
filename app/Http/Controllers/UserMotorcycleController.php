@@ -70,6 +70,74 @@ class UserMotorcycleController extends Controller
         ], 200);
     }
 
+    public function restore(Request $request, $id)
+    {
+        $userId = auth()->id();
+        $setAsMain = $request->boolean('set_as_main', false);
+
+        try {
+            $motorcycle = DB::transaction(function () use ($id, $userId, $setAsMain) {
+                DB::table('users')
+                    ->where('id', $userId)
+                    ->lockForUpdate()
+                    ->first();
+
+                $archived = UserMotorcycle::withTrashed()
+                    ->where('id', $id)
+                    ->where('user_id', $userId)
+                    ->whereNotNull('deleted_at')
+                    ->lockForUpdate()
+                    ->first();
+
+                if (!$archived) {
+                    return null;
+                }
+
+                $hasActivePrimary = UserMotorcycle::query()
+                    ->where('user_id', $userId)
+                    ->where('is_active', true)
+                    ->where('is_main', true)
+                    ->exists();
+
+                $shouldBeMain = $setAsMain || !$hasActivePrimary;
+
+                if ($shouldBeMain) {
+                    UserMotorcycle::query()
+                        ->where('user_id', $userId)
+                        ->update(['is_main' => false]);
+                }
+
+                $archived->restore();
+                $archived->update([
+                    'is_active' => true,
+                    'is_main' => $shouldBeMain,
+                ]);
+
+                return $archived->fresh()->load('brand');
+            });
+
+            if (!$motorcycle) {
+                return response()->json([
+                    'message' => 'Archived motorcycle not found.',
+                ], 404);
+            }
+
+            return response()->json([
+                'message' => $motorcycle->is_main
+                    ? 'Motorcycle restored and set as primary.'
+                    : 'Motorcycle restored to your garage.',
+                'data' => $motorcycle,
+            ], 200);
+        } catch (Exception $e) {
+            Log::error("UserMotorcycle Restore Error: " . $e->getMessage());
+
+            return response()->json([
+                'message' => 'Failed to restore motorcycle.',
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
+            ], 500);
+        }
+    }
+
     /**
      * Store a newly created resource in storage.
      */
@@ -153,10 +221,12 @@ class UserMotorcycleController extends Controller
         try {
             $fields = $request->validated();
 
-            if ($request->is_main) {
+            if ($request->boolean('is_main')) {
                 UserMotorcycle::where('user_id', auth()->id())
-                    ->where('id', '!=', $userMotorcycle->id)->update(['is_main' => false]);
+                    ->where('id', '!=', $userMotorcycle->id)
+                    ->update(['is_main' => false]);
             }
+
             if ($request->hasFile('verification_photo')) {
                 $path = $request->file('verification_photo')->store('images/usermotorcycles/verification_photo', 'public');
 
@@ -168,16 +238,17 @@ class UserMotorcycleController extends Controller
 
             $userMotorcycle->update($fields);
             DB::commit();
+
             return response()->json([
                 'message' => 'Motorcycle Updated Successfully',
-                'data' => $userMotorcycle->load('brand')
+                'data' => $userMotorcycle->fresh()->load('brand'),
             ], 200);
         } catch (Exception $e) {
             DB::rollBack();
             Log::error("UserMotorcycle Update Error: " . $e->getMessage());
             return response()->json([
                 'message' => 'Update Failed',
-                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
             ], 500);
         }
     }
@@ -216,34 +287,52 @@ class UserMotorcycleController extends Controller
                     return 'unresolved';
                 }
 
+                $wasMain = (bool) $motorcycle->is_main;
+
+                if ($wasMain) {
+                    $motorcycle->update(['is_main' => false]);
+                }
+
                 $motorcycle->delete();
+
+                // Promote the newest remaining active bike if the primary was archived.
+                if ($wasMain) {
+                    $nextPrimary = UserMotorcycle::query()
+                        ->where('user_id', $userId)
+                        ->where('is_active', true)
+                        ->latest('id')
+                        ->first();
+
+                    if ($nextPrimary) {
+                        $nextPrimary->update(['is_main' => true]);
+                    }
+                }
 
                 return 'deleted';
             });
 
             if ($result === 'unavailable') {
                 return response()->json([
-                    'message' => 'Motorcycle not found or no longer available.'
+                    'message' => 'Motorcycle not found or no longer available.',
                 ], 404);
             }
 
             if ($result === 'unresolved') {
                 return response()->json([
-                    'message' => 'Motorcycle cannot be deleted while an unresolved consultation exists.'
+                    'message' => 'Motorcycle cannot be deleted while an unresolved consultation exists.',
                 ], 409);
             }
 
             return response()->json([
                 'message' => 'Motorcycle Deleted Successfully',
-                'data' => $userMotorcycle->id
+                'data' => $userMotorcycle->id,
             ], 200);
-
         } catch (Exception $e) {
             Log::error("Motorcycle Delete error: " . $e->getMessage());
 
             return response()->json([
                 'message' => 'Motorcycle Delete Failed',
-                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
             ], 500);
         }
     }

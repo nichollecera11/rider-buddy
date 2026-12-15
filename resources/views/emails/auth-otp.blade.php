@@ -15,6 +15,16 @@
         <tr>
             <td style="padding:28px 24px;">
                 <p style="margin:0 0 12px;font-size:15px;font-weight:bold;color:#1D192B;">
+                    {{ $purpose === 'reset_password' ? 'Reset your Rider Buddy password' : 'Verify your email address' }}
+                </p>
+                <p style="margin:0 0 20px;font-size:14px;line-height:21px;color:#5A5568;">
+                    @if($purpose === 'reset_password')
+                        Enter the 6-digit reset code below in the Rider Buddy app to create a new password:
+                    @else
+                        Enter the 6-digit verification code below in the Rider Buddy app to complete your account setup:
+                    @endif
+                </p>
+                <p style="margin:0 0 12px;font-size:15px;font-weight:bold;color:#1D192B;">
                     Verify your email address
                 </p>
                 <p style="margin:0 0 20px;font-size:14px;line-height:21px;color:#5A5568;">

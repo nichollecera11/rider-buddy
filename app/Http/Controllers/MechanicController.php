@@ -68,7 +68,7 @@ class MechanicController extends Controller
                 ->withCount([
                     'reviews as reviews_count' => fn($q) => $q->visible(),
                 ]);
-                
+
 
             $hasLocation = isset($validated['lat'], $validated['lng']);
 
@@ -181,11 +181,8 @@ class MechanicController extends Controller
                     fn($q) => $q->where('offers_vulcanizing', true)
                 )
                 ->when(
-                    $request->has('offers_mobile_rescue'),
-                    fn($q) => $q->where(
-                        'offers_mobile_rescue',
-                        $request->boolean('offers_mobile_rescue')
-                    )
+                    $request->boolean('mobile_rescue'),
+                    fn($q) => $q->where('offers_mobile_rescue', true)
                 )
                 ->when($request->emergency_vulcanizing, function ($q) {
                     $q->where('specialization', 'like', '%Vulcanizing%')
@@ -198,7 +195,9 @@ class MechanicController extends Controller
                 $query->latest('id');
             }
 
-            $mechanics = $query->paginate(10)
+            $perPage = min(max((int) $request->integer('per_page', 10), 1), 30);
+
+            $mechanics = $query->paginate($perPage)
                 ->through(fn($mechanic) => $mechanic->makeHidden([
                     'emergency_contact',
                     'gov_id_type',

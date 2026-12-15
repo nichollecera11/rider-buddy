@@ -12,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use App\Http\Requests\ResetPasswordRequest;
 
 class AuthController extends Controller
 {
@@ -153,5 +154,57 @@ class AuthController extends Controller
                 'revoked_sessions' => $revokedSessions,
             ],
         ], 200);
+    }
+
+    public function resetPassword(ResetPasswordRequest $request, AuthOtpService $otpService)
+    {
+        $fields = $request->validated();
+
+        // Runs outside try/catch so invalid/expired tokens return 422 cleanly
+        $otpService->assertVerificationToken(
+            'email',
+            $fields['email'],
+            'reset_password',
+            $fields['reset_token'],
+            'reset_token'
+        );
+
+        $user = User::where('email', $fields['email'])->first();
+
+        if (!$user) {
+            return response()->json([
+                'message' => 'No account found with this email address.',
+            ], 404);
+        }
+
+        if ($user->is_banned) {
+            return response()->json([
+                'message' => 'Your account has been banned.',
+            ], 403);
+        }
+
+        try {
+            $user->forceFill([
+                'password' => Hash::make($fields['password']),
+                'email_verified_at' => $user->email_verified_at ?? now(),
+            ])->save();
+
+            // Sign out all existing sessions so old devices cannot stay logged in
+            $user->tokens()->delete();
+
+            $otpService->forgetVerificationToken('email', $fields['email'], 'reset_password');
+
+            return response()->json([
+                'status' => 'success',
+                'message' => 'Your password has been reset. You can now sign in with your new password.',
+            ], 200);
+        } catch (Exception $e) {
+            Log::error('Reset Password Error: ' . $e->getMessage());
+
+            return response()->json([
+                'message' => 'Could not reset password right now.',
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error',
+            ], 500);
+        }
     }
 }
