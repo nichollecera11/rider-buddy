@@ -148,7 +148,6 @@ class ConsultationResource extends Resource
                         $before = $record->only(['status', 'completed_at']);
                         $record->update([
                             'status' => 'completed',
-                            'completed_at' => now(),
                         ]);
 
                         app(MechanicWalletService::class)->deductConsultationCommission($record);
