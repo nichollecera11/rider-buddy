@@ -16,6 +16,7 @@ use Filament\Tables\Table;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\HtmlString;
 use Illuminate\Database\Eloquent\Model;
+use App\Services\NotificationService;
 
 
 class MechanicResource extends Resource
@@ -486,6 +487,17 @@ class MechanicResource extends Resource
                     notes: $bonusTx ? 'Approved with ₱200 starter credits.' : 'Approved (starter bonus previously granted).'
                 );
 
+                // On Approve:
+                app(NotificationService::class)->notify(
+                    userId: (int) $record->user_id,
+                    category: 'kyc',
+                    type: 'mechanic_kyc_approved',
+                    title: 'Mechanic Account Approved!',
+                    body: 'Your KYC verification passed. Switch to Mechanic Mode and go online to receive rescue jobs.',
+                    actionRoute: '/(tabs)/profile',
+                    meta: ['mechanic_id' => $record->id],
+                );
+
                 Notification::make()
                     ->title("Approved {$record->name}")
                     ->body($bonusTx ? '₱200.00 starter credits added to wallet.' : 'Mechanic Mode unlocked.')
@@ -528,6 +540,17 @@ class MechanicResource extends Resource
                     notes: $data['rejection_reason']
                 );
 
+                // On Reject:
+                app(NotificationService::class)->notify(
+                    userId: (int) $record->user_id,
+                    category: 'kyc',
+                    type: 'mechanic_kyc_rejected',
+                    title: 'Mechanic Application Needs Attention',
+                    body: 'Reason: ' . ($data['rejection_reason'] ?? 'Please review and resubmit your KYC documents.'),
+                    actionRoute: '/mechanic-apply',
+                    meta: ['mechanic_id' => $record->id],
+                );
+
                 Notification::make()->title('Application Rejected')->warning()->send();
             });
     }
@@ -561,6 +584,15 @@ class MechanicResource extends Resource
                     before: $before,
                     after: $record->only(['is_verified', 'is_available', 'verification_status']),
                     notes: $data['reason']
+                );
+                app(NotificationService::class)->notify(
+                    userId: (int) $record->user_id,
+                    category: 'kyc',
+                    type: 'mechanic_kyc_suspended',
+                    title: 'Mechanic Account Suspended',
+                    body: 'Reason: ' . ($data['reason'] ?? 'Your mechanic access was suspended by an administrator.'),
+                    actionRoute: '/(tabs)/profile',
+                    meta: ['mechanic_id' => $record->id],
                 );
 
                 Notification::make()->title('Mechanic Suspended & Set Offline')->danger()->send();

@@ -8,6 +8,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use App\Services\NotificationService;
 
 
 class ConsultationQrController extends Controller
@@ -347,6 +348,22 @@ class ConsultationQrController extends Controller
             return response()->json([
                 'message' => $result['error'],
             ], $result['status']);
+        }
+
+        if ($result['confirmed']) {
+            $consultation->loadMissing('mechanic');
+
+            if ($consultation->mechanic?->user_id) {
+                app(NotificationService::class)->notify(
+                    userId: (int) $consultation->mechanic->user_id,
+                    category: 'emergency',
+                    type: 'qr_arrival_confirmed',
+                    title: 'Arrival Verified',
+                    body: "Rider confirmed your arrival for Request #{$consultation->id}. You can now issue a diagnostic report.",
+                    actionRoute: "/consultation/{$consultation->id}",
+                    meta: ['consultation_id' => $consultation->id],
+                );
+            }
         }
 
         return response()->json([

@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\HtmlString;
+use App\Services\NotificationService;
 
 class RiderVerificationResource extends Resource
 {
@@ -75,12 +76,12 @@ class RiderVerificationResource extends Resource
                     Infolists\Components\TextEntry::make('phone')->label('Mobile Number')->placeholder('Not set'),
                     Infolists\Components\TextEntry::make('gov_id_type')
                         ->label('Government ID Type')
-                        ->formatStateUsing(fn (?string $state): string => $state ? strtoupper(str_replace('_', ' ', $state)) : '—')
+                        ->formatStateUsing(fn(?string $state): string => $state ? strtoupper(str_replace('_', ' ', $state)) : '—')
                         ->badge(),
                     Infolists\Components\TextEntry::make('rider_verification_status')
                         ->label('KYC Status')
                         ->badge()
-                        ->color(fn (?string $state): string => match ($state) {
+                        ->color(fn(?string $state): string => match ($state) {
                             'approved' => 'success',
                             'pending' => 'warning',
                             'rejected' => 'danger',
@@ -96,7 +97,7 @@ class RiderVerificationResource extends Resource
                         ->columnSpanFull(),
                     Infolists\Components\TextEntry::make('rider_rejection_reason')
                         ->label('Rejection / Revocation Reason')
-                        ->visible(fn (User $record): bool => filled($record->rider_rejection_reason))
+                        ->visible(fn(User $record): bool => filled($record->rider_rejection_reason))
                         ->color('danger')
                         ->columnSpanFull(),
                 ]),
@@ -113,7 +114,7 @@ class RiderVerificationResource extends Resource
                             ];
 
                             $cards = collect($slots)
-                                ->filter(fn (array $item): bool => filled($item['path']))
+                                ->filter(fn(array $item): bool => filled($item['path']))
                                 ->map(function (array $item, string $slot) use ($record): string {
                                     $url = route('admin.private.rider-id', ['user' => $record->id, 'slot' => $slot]);
                                     $label = e($item['label']);
@@ -150,12 +151,12 @@ class RiderVerificationResource extends Resource
                 Tables\Columns\TextColumn::make('phone')->searchable()->placeholder('—'),
                 Tables\Columns\TextColumn::make('gov_id_type')
                     ->label('ID Type')
-                    ->formatStateUsing(fn (?string $state): string => $state ? strtoupper(str_replace('_', ' ', $state)) : '—')
+                    ->formatStateUsing(fn(?string $state): string => $state ? strtoupper(str_replace('_', ' ', $state)) : '—')
                     ->badge(),
                 Tables\Columns\TextColumn::make('rider_verification_status')
                     ->label('Status')
                     ->badge()
-                    ->color(fn (?string $state): string => match ($state) {
+                    ->color(fn(?string $state): string => match ($state) {
                         'approved' => 'success',
                         'pending' => 'warning',
                         'rejected' => 'danger',
@@ -186,7 +187,7 @@ class RiderVerificationResource extends Resource
                     ->label('Approve')
                     ->icon('heroicon-o-check-circle')
                     ->color('success')
-                    ->visible(fn (User $record): bool => $record->rider_verification_status !== 'approved')
+                    ->visible(fn(User $record): bool => $record->rider_verification_status !== 'approved')
                     ->requiresConfirmation()
                     ->modalHeading('Approve Rider ID Verification?')
                     ->modalDescription('This marks the rider as verified and unlocks Rider Buy & Sell marketplace listings.')
@@ -207,6 +208,16 @@ class RiderVerificationResource extends Resource
                             after: $record->only(['rider_verification_status', 'rider_verified_at', 'rider_rejection_reason']),
                             notes: 'Rider government ID approved from God Mode.'
                         );
+                        // On Approve:
+                        app(NotificationService::class)->notify(
+                            userId: (int) $record->id,
+                            category: 'kyc',
+                            type: 'rider_kyc_approved',
+                            title: 'Rider ID Verified',
+                            body: 'Your account now carries the Verified Rider badge and marketplace posting access.',
+                            actionRoute: '/(tabs)/profile',
+                        );
+
 
                         Notification::make()
                             ->title("Approved {$record->name}")
@@ -219,7 +230,7 @@ class RiderVerificationResource extends Resource
                     ->label('Reject')
                     ->icon('heroicon-o-x-circle')
                     ->color('danger')
-                    ->visible(fn (User $record): bool => $record->rider_verification_status === 'pending')
+                    ->visible(fn(User $record): bool => $record->rider_verification_status === 'pending')
                     ->form([
                         Forms\Components\Textarea::make('rider_rejection_reason')
                             ->label('Reason shown to rider')
@@ -245,6 +256,16 @@ class RiderVerificationResource extends Resource
                             notes: $data['rider_rejection_reason']
                         );
 
+                        // On Reject:
+                        app(NotificationService::class)->notify(
+                            userId: (int) $record->id,
+                            category: 'kyc',
+                            type: 'rider_kyc_rejected',
+                            title: 'Rider ID Verification Declined',
+                            body: 'Reason: ' . ($data['rider_verification_rejection_reason'] ?? 'Please resubmit a clearer ID photo.'),
+                            actionRoute: '/(tabs)/profile',
+                        );
+
                         Notification::make()
                             ->title('Rider ID Application Rejected')
                             ->warning()
@@ -255,7 +276,7 @@ class RiderVerificationResource extends Resource
                     ->label('Revoke')
                     ->icon('heroicon-o-no-symbol')
                     ->color('danger')
-                    ->visible(fn (User $record): bool => $record->rider_verification_status === 'approved')
+                    ->visible(fn(User $record): bool => $record->rider_verification_status === 'approved')
                     ->form([
                         Forms\Components\Textarea::make('reason')
                             ->label('Revocation Reason')
@@ -279,6 +300,16 @@ class RiderVerificationResource extends Resource
                             before: $before,
                             after: $record->only(['rider_verification_status', 'rider_verified_at', 'rider_rejection_reason']),
                             notes: $data['reason']
+                        );
+
+                        // On Reject:
+                        app(NotificationService::class)->notify(
+                            userId: (int) $record->id,
+                            category: 'kyc',
+                            type: 'rider_kyc_rejected',
+                            title: 'Rider ID Verification Declined',
+                            body: 'Reason: ' . ($data['rider_verification_rejection_reason'] ?? 'Please resubmit a clearer ID photo.'),
+                            actionRoute: '/(tabs)/profile',
                         );
 
                         Notification::make()

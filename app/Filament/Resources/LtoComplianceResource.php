@@ -17,7 +17,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\HtmlString;
-
+use App\Services\NotificationService;
 
 
 class LtoComplianceResource extends Resource
@@ -258,10 +258,10 @@ class LtoComplianceResource extends Resource
                     ->placeholder('—')
                     ->description(fn(LTOCompliance $record): ?string => $record->cr_number ? "CR: {$record->cr_number}" : null),
                 Tables\Columns\TextColumn::make('or_number')
-                  ->label('Latest OR #')
-                  ->searchable()
-                  ->placeholder('—')
-                  ->description(fn (LTOCompliance $record): ?string => $record->or_date ? 'Paid ' . Carbon::parse($record->or_date)->format('M d, Y') : null),
+                    ->label('Latest OR #')
+                    ->searchable()
+                    ->placeholder('—')
+                    ->description(fn(LTOCompliance $record): ?string => $record->or_date ? 'Paid ' . Carbon::parse($record->or_date)->format('M d, Y') : null),
                 Tables\Columns\TextColumn::make('registration_expiry')
                     ->label('Expiry')
                     ->date('M d, Y')
@@ -333,6 +333,17 @@ class LtoComplianceResource extends Resource
                             after: $record->only(['status', 'remarks', 'verified_by', 'verified_at']),
                             notes: $data['remarks'] ?: "Approved OR/CR for plate {$record->plate_number}."
                         );
+                        if ($record->userMotorcycle?->user_id) {
+                            app(NotificationService::class)->notify(
+                                userId: (int) $record->userMotorcycle->user_id,
+                                category: 'kyc',
+                                type: 'lto_approved',
+                                title: 'LTO OR/CR Verified',
+                                body: "Plate {$record->plate_number} is now verified in your Digital Garage.",
+                                actionRoute: "/motorcycle/{$record->user_motorcycle_id}",
+                                meta: ['user_motorcycle_id' => $record->user_motorcycle_id],
+                            );
+                        }
 
                         Notification::make()
                             ->title("Approved LTO ({$record->plate_number})")
@@ -384,6 +395,19 @@ class LtoComplianceResource extends Resource
                             after: $record->only(['status', 'rejection_reason', 'remarks', 'verified_by', 'verified_at']),
                             notes: $data['rejection_reason']
                         );
+
+                        // On Reject:
+                        if ($record->userMotorcycle?->user_id) {
+                            app(NotificationService::class)->notify(
+                                userId: (int) $record->userMotorcycle->user_id,
+                                category: 'kyc',
+                                type: 'lto_rejected',
+                                title: 'LTO OR/CR Needs Resubmission',
+                                body: 'Reason: ' . ($data['rejection_reason'] ?? 'Document could not be verified.'),
+                                actionRoute: "/motorcycle/{$record->user_motorcycle_id}",
+                                meta: ['user_motorcycle_id' => $record->user_motorcycle_id],
+                            );
+                        }
 
                         Notification::make()
                             ->title("Rejected LTO ({$record->plate_number})")

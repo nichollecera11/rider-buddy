@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Auth\Access\AuthorizationException;
 use App\Http\Requests\UpdateConsultationLocationRequest;
 use Illuminate\Validation\ValidationException;
+use App\Services\NotificationService;
 
 
 
@@ -177,6 +178,8 @@ class ConsultationController extends Controller
                 ];
             });
 
+
+
             if ($result['motorcycle_unavailable'] ?? false) {
                 return response()->json([
                     'message' => 'Selected motorcycle is no longer available. Please refresh your garage and try again.',
@@ -204,6 +207,19 @@ class ConsultationController extends Controller
             }
 
             $consultation = $result['consultation'];
+
+            if ($consultation->mechanic?->user_id) {
+                $isSos = $consultation->consultation_type === 'sos';
+                app(NotificationService::class)->notify(
+                    userId: (int) $consultation->mechanic->user_id,
+                    category: 'emergency',
+                    type: $isSos ? 'sos_request_created' : 'consultation_request_created',
+                    title: $isSos ? 'New SOS Rescue Request' : 'New Service Request',
+                    body: "Rider {$consultation->user?->name} needs help: " . str($consultation->issue_description)->limit(90),
+                    actionRoute: "/consultation/{$consultation->id}",
+                    meta: ['consultation_id' => $consultation->id],
+                );
+            }
 
             return response()->json([
                 'message' => 'Consultation Created Successfully',
@@ -341,6 +357,7 @@ class ConsultationController extends Controller
                     $fields['status'] = $requestedStatus;
                 }
 
+
                 $lockedConsultation->update($fields);
 
                 // Preserve existing media attachment functionality.
@@ -349,6 +366,17 @@ class ConsultationController extends Controller
                 return $lockedConsultation->fresh()
                     ->load('media', 'user:id,name', 'motorcycle');
             });
+            if ($updatedConsultation->wasChanged('status') && $updatedConsultation->status === 'accepted') {
+                app(NotificationService::class)->notify(
+                    userId: (int) $updatedConsultation->user_id,
+                    category: 'emergency',
+                    type: 'consultation_accepted',
+                    title: 'Mechanic Accepted Your Request',
+                    body: ($updatedConsultation->mechanic?->shop_name ?: $updatedConsultation->mechanic?->name ?: 'Your mechanic') . ' is heading your way.',
+                    actionRoute: "/consultation/{$updatedConsultation->id}",
+                    meta: ['consultation_id' => $updatedConsultation->id],
+                );
+            }
 
             return response()->json([
                 'message' => 'Consultation Updated Successfully',
@@ -453,6 +481,24 @@ class ConsultationController extends Controller
             }
 
             $isPending = $result['status'] === 'pending';
+
+            $otherUserId = auth()->id() === (int) $consultation->user_id
+                ? (int) ($consultation->mechanic?->user_id ?? 0)
+                : (int) $consultation->user_id;
+
+            if ($otherUserId > 0) {
+                app(NotificationService::class)->notify(
+                    userId: $otherUserId,
+                    category: 'emergency',
+                    type: 'consultation_cancelled',
+                    title: "Request #{$consultation->id} Cancelled",
+                    body: $request->input('cancellation_reason')
+                    ? 'Reason: ' . str($request->input('cancellation_reason'))->limit(100)
+                    : 'This consultation request was cancelled.',
+                    actionRoute: "/consultation/{$consultation->id}",
+                    meta: ['consultation_id' => $consultation->id],
+                );
+            }
 
             return response()->json([
                 'message' => $isPending

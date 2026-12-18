@@ -26,6 +26,7 @@ use App\Http\Controllers\AuthOtpController;
 use App\Http\Controllers\ConversationController;
 use App\Http\Controllers\DeviceTokenController;
 use App\Http\Controllers\MessageController;
+use App\Http\Controllers\NotificationController;
 /*
 |--------------------------------------------------------------------------
 | 1. Public Routes (No Authentication Required)
@@ -153,6 +154,14 @@ Route::middleware(['auth:sanctum', 'not.banned'])->group(function () {
     Route::post('/device-tokens', [DeviceTokenController::class, 'store'])
         ->middleware('throttle:30,1');
     Route::delete('/device-tokens', [DeviceTokenController::class, 'destroy']);
+
+    // --- System & Activity Notifications ---
+    Route::prefix('notifications')->group(function () {
+        Route::get('/', [NotificationController::class, 'index']);
+        Route::get('/unread-count', [NotificationController::class, 'unreadCount']);
+        Route::patch('/{notification}/read', [NotificationController::class, 'markAsRead']);
+        Route::post('/read-all', [NotificationController::class, 'markAllAsRead']);
+    });
 });
 
 /*
