@@ -17,7 +17,10 @@ class CategoryController extends Controller
     public function index()
     {
         try {
-            $categories = Category::select('id', 'name', 'slug', 'description')->orderBy('name', 'asc')->get();
+            $categories = Category::query()
+                ->select(['id', 'name', 'slug'])
+                ->orderBy('name', 'asc')
+                ->get();
             return response()->json([
                 'status' => 'success',
                 'count' => $categories->count(),
@@ -127,14 +130,14 @@ class CategoryController extends Controller
                 'status' => 'success',
                 'message' => 'Category Deleted Successfully'
             ], 201);
-        }catch (Exception $e){
+        } catch (Exception $e) {
             DB::rollBack();
             Log::error("Category Delete Error: " . $e->getMessage());
             return response()->json([
                 'status' => 'error',
                 'message' => 'Category Delete Failed',
                 'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
-             ], 500);
+            ], 500);
         }
     }
 

@@ -55,7 +55,15 @@ class MechanicPolicy
     {
         return $user->isAdmin();
     }
+    public function viewPending(User $user): bool
+    {
+        return $user->isAdmin();
+    }
 
+    public function viewDocument(User $user, Mechanic $mechanic): bool
+    {
+        return $user->isAdmin();
+    }
     /**
      * Determine whether the user can restore the model.
      */

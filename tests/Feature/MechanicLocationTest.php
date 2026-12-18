@@ -6,25 +6,26 @@ use App\Models\Mechanic;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
+use Tests\Concerns\WithMechanicKycPayload;
 
 class MechanicLocationTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, WithMechanicKycPayload;
 
     public function test_mechanic_can_be_created_with_valid_coordinates(): void
     {
         $user = User::factory()->create();
 
         $this->actingAs($user, 'sanctum')
-            ->postJson('/api/mechanics', [
-                'shop_name' => 'Rider Buddy Workshop',
-                'address' => 'Cagayan de Oro City',
-                'contact_number' => '09123456789',
+            ->post('/api/mechanics', [
+                'shop_name' => 'CDO Moto Shop',
+                'address' => 'Divisoria, Cagayan de Oro',
                 'years_experience' => 5,
                 'diagnostic_fee_base' => 150,
                 'latitude' => 8.4542,
                 'longitude' => 124.6319,
-            ])
+                ...$this->mechanicKycFields($user),
+            ], ['Accept' => 'application/json'])
             ->assertCreated()
             ->assertJsonPath('data.latitude', 8.4542)
             ->assertJsonPath('data.longitude', 124.6319);
@@ -126,11 +127,28 @@ class MechanicLocationTest extends TestCase
         $near = Mechanic::factory()->create([
             'latitude' => 8.4542,
             'longitude' => 124.6319,
+            'is_verified' => true,
+            'is_available' => true,
         ]);
 
         $far = Mechanic::factory()->create([
             'latitude' => 8.5000,
             'longitude' => 124.6800,
+            'is_verified' => true,
+            'is_available' => true,
+        ]);
+
+        // Ensure both factory-created accounts qualify for public mechanic search.
+        $near->user->update([
+            'role' => 'mechanic',
+            'is_active' => true,
+            'is_banned' => false,
+        ]);
+
+        $far->user->update([
+            'role' => 'mechanic',
+            'is_active' => true,
+            'is_banned' => false,
         ]);
 
         $response = $this->getJson(
@@ -194,14 +212,25 @@ class MechanicLocationTest extends TestCase
         $near = Mechanic::factory()->create([
             'latitude' => 8.4542,
             'longitude' => 124.6319,
+            'is_verified' => true,
+            'is_available' => true,
         ]);
 
-        // This point is within the rough bounding box but outside
-        // the 50 km circular radius.
         $outside = Mechanic::factory()->create([
             'latitude' => 8.80,
             'longitude' => 124.98,
+            'is_verified' => true,
+            'is_available' => true,
         ]);
+
+        // Ensure both accounts qualify for public mechanic search.
+        foreach ([$near, $outside] as $mechanic) {
+            $mechanic->user->forceFill([
+                'role' => 'mechanic',
+                'is_active' => true,
+                'is_banned' => false,
+            ])->save();
+        }
 
         $response = $this->getJson(
             '/api/mechanics?lat=8.4542&lng=124.6319'
@@ -217,5 +246,23 @@ class MechanicLocationTest extends TestCase
             'A mechanic outside the 50 km radius must not be returned.'
         );
     }
+    public function test_verified_mechanic_with_rider_account_role_can_be_viewed_publicly(): void
+    {
+        $mechanic = Mechanic::factory()->create([
+            'is_verified' => true,
+            'is_available' => true,
+        ]);
 
+        // Mechanic identity comes from the profile, not the account role.
+        $mechanic->user->forceFill([
+            'role' => 'rider',
+            'is_active' => true,
+            'is_banned' => false,
+        ])->save();
+
+        $this->getJson("/api/mechanics/{$mechanic->id}")
+            ->assertOk()
+            ->assertJsonPath('data.id', $mechanic->id)
+            ->assertJsonPath('data.user.id', $mechanic->user_id);
+    }
 }

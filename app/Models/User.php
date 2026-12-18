@@ -2,43 +2,36 @@
 
 namespace App\Models;
 
-// use Illuminate\Contracts\Auth\MustVerifyEmail;
+use Filament\Models\Contracts\FilamentUser;
+use Filament\Panel;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\HasApiTokens;
+use Illuminate\Filesystem\FilesystemAdapter;
 
-class User extends Authenticatable
+class User extends Authenticatable implements FilamentUser
 {
-    use HasFactory, Notifiable;
-    use HasApiTokens, Notifiable;
+    use HasApiTokens, HasFactory, Notifiable;
 
-    /**
-     * The attributes that are mass assignable.
-     *
-     * @var array<int, string>
-     */
     protected $fillable = [
         'name',
         'email',
         'password',
+        'phone',
+        'address',
+        'bio',
     ];
 
-    /**
-     * The attributes that should be hidden for serialization.
-     *
-     * @var array<int, string>
-     */
     protected $hidden = [
         'password',
         'remember_token',
+        'gov_id_front_path',
+        'gov_id_back_path',
+        'gov_id_selfie_path',
     ];
 
-    /**
-     * Get the attributes that should be cast.
-     *
-     * @return array<string, string>
-     */
     protected function casts(): array
     {
         return [
@@ -46,14 +39,20 @@ class User extends Authenticatable
             'password' => 'hashed',
             'is_active' => 'boolean',
             'is_banned' => 'boolean',
+            'rider_verified_at' => 'datetime',
         ];
     }
-    // app/Models/User.php
+
+    public function canAccessPanel(Panel $panel): bool
+    {
+        return $this->isAdmin() && (bool) $this->is_active && !(bool) $this->is_banned;
+    }
 
     public function isAdmin(): bool
     {
         return $this->role === 'admin';
     }
+
     public function hasHistory(): bool
     {
         return $this->motorcycles()->withTrashed()->exists()
@@ -61,27 +60,114 @@ class User extends Authenticatable
             || ($this->mechanic && Consultation::withTrashed()->where('mechanic_id', $this->mechanic->id)->exists());
     }
 
+    public function avatarUrl(): ?string
+    {
+        if (!$this->avatar_path) {
+            return null;
+        }
+
+        /** @var FilesystemAdapter $storage */
+        $storage = Storage::disk('public');
+
+        return $storage->url($this->avatar_path);
+    }
+
+    public function hasCompletedBasicProfile(): bool
+    {
+        return filled($this->name)
+            && filled($this->phone)
+            && filled($this->address);
+    }
+
+    public function riderVerificationStatus(): string
+    {
+        $status = $this->rider_verification_status ?: 'none';
+
+        // Approved mechanics already passed full KYC, so don't force double verification
+        if ($status === 'none' && $this->canUseMechanicMode()) {
+            return 'approved';
+        }
+
+        return $status;
+    }
+
+    public function isVerifiedRider(): bool
+    {
+        return (bool) $this->is_active
+            && !(bool) $this->is_banned
+            && $this->riderVerificationStatus() === 'approved';
+    }
+
+    public function canPostMarketplaceListing(): bool
+    {
+        return $this->isVerifiedRider() && $this->hasCompletedBasicProfile();
+    }
+
     public function isSeller(): bool
     {
-        return $this->role === 'seller';
+        return $this->relationLoaded('seller')
+            ? $this->seller !== null
+            : $this->seller()->exists();
     }
 
     public function isMechanic(): bool
     {
-        return $this->role === 'mechanic';
+        return $this->hasMechanicProfile();
     }
+
+    public function hasMechanicProfile(): bool
+    {
+        return $this->relationLoaded('mechanic')
+            ? $this->mechanic !== null
+            : $this->mechanic()->exists();
+    }
+
+    public function mechanicVerificationStatus(): string
+    {
+        if (!$this->mechanic) {
+            return 'none';
+        }
+
+        return $this->mechanic->verification_status
+            ?? ($this->mechanic->is_verified ? 'approved' : 'pending');
+    }
+
+    public function canUseMechanicMode(): bool
+    {
+        return $this->is_active
+            && !$this->is_banned
+            && $this->mechanic !== null
+            && (bool) $this->mechanic->is_verified
+            && $this->mechanicVerificationStatus() === 'approved';
+    }
+
+    public function riderVerifier()
+    {
+        return $this->belongsTo(User::class, 'rider_verified_by');
+    }
+
     public function seller()
     {
         return $this->hasOne(Seller::class);
     }
+
     public function mechanic()
     {
         return $this->hasOne(Mechanic::class);
     }
+
     public function motorcycles()
     {
         return $this->hasMany(UserMotorcycle::class);
     }
 
+    public function consultations()
+    {
+        return $this->hasMany(Consultation::class, 'user_id');
+    }
 
+    public function personalMaintenanceEntries()
+    {
+        return $this->hasMany(PersonalMaintenanceEntry::class);
+    }
 }

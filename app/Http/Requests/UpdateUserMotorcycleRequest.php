@@ -16,21 +16,22 @@ class UpdateUserMotorcycleRequest extends FormRequest
         $userMotorcycleId = $this->route('user_motorcycle')->id;
 
         return [
-            'brand_id' => 'required|exists:brands,id',
-            'model' => 'required|string|max:255',
-            'year_model' => 'nullable|digits:4',
-            'plate_number' => 'required|string|unique:user_motorcycles,plate_number,' . $userMotorcycleId,
-            'engine_number' => 'nullable|string|unique:user_motorcycles,engine_number,' . $userMotorcycleId,
-            'chassis_number' => 'nullable|string|unique:user_motorcycles,chassis_number,' . $userMotorcycleId,
-            'transmission' => 'nullable|in:manual,automatic,semi_automatic,none_electric',
-            'fuel_type' => 'nullable|in:gasoline,electric',
-            'color' => 'nullable|string',
-            'last_registration_date' => 'nullable|date',
-            'insurance_expiry' => 'nullable|date',
-            'current_odometer' => 'nullable|integer',
-            'is_main' => 'boolean',
-            'is_active' => 'boolean',
-            'verification_photo' => 'required_with:current_odometer,last_registration_date|image|max:2048',
+            'brand_id' => 'sometimes|required|exists:brands,id',
+            'model' => 'sometimes|required|string|max:255',
+            'nickname' => 'sometimes|nullable|string|max:60',
+            'year_model' => 'sometimes|nullable|digits:4',
+            'plate_number' => 'sometimes|required|string|unique:user_motorcycles,plate_number,' . $userMotorcycleId,
+            'engine_number' => 'sometimes|nullable|string|unique:user_motorcycles,engine_number,' . $userMotorcycleId,
+            'chassis_number' => 'sometimes|nullable|string|unique:user_motorcycles,chassis_number,' . $userMotorcycleId,
+            'transmission' => 'sometimes|nullable|in:manual,automatic,semi_automatic,none_electric',
+            'fuel_type' => 'sometimes|nullable|in:gasoline,electric',
+            'color' => 'sometimes|nullable|string|max:50',
+            'last_registration_date' => 'sometimes|nullable|date',
+            'insurance_expiry' => 'sometimes|nullable|date',
+            'current_odometer' => 'sometimes|nullable|integer|min:0',
+            'is_main' => 'sometimes|boolean',
+            'is_active' => 'sometimes|boolean',
+            'verification_photo' => 'sometimes|nullable|image|max:2048',
         ];
     }
 }

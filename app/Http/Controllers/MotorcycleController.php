@@ -208,7 +208,7 @@ class MotorcycleController extends Controller
             Log::error("Motorcycle Update Error" . $e->getMessage());
             return response()->json([
                 'message' => 'Update Failed',
-                'error' => env('APP_DEBUG') ? $e->getMessage() : 'Server Error'
+                'error' => config('app.debug') ? $e->getMessage() : 'Server Error'
             ], 500);
         }
     }
@@ -242,7 +242,7 @@ class MotorcycleController extends Controller
         } catch (Exception $e) {
             DB::rollBack();
             Log::error("Motorcycle Delete Error[{$id}]:" . $e->getMessage());
-            return response()->json(['message' => 'Failed to delete motorcycle listing', 'error' => env('APP_DEBUG') ? $e->getMessage() : 'Server Error'], 500);
+            return response()->json(['message' => 'Failed to delete motorcycle listing', 'error' => config('app.debug') ? $e->getMessage() : 'Server Error'], 500);
         }
     }
 }

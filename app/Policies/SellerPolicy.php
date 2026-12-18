@@ -8,25 +8,36 @@ use Illuminate\Auth\Access\Response;
 
 class SellerPolicy
 {
-    // One seller profile per account. Response::deny() carries a readable message to the app.
     public function create(User $user): Response
     {
-        return $user->seller
-            ? Response::deny('You already have a seller profile.')
-            : Response::allow();
+        $existing = $user->seller;
+
+        if (!$existing) {
+            return Response::allow();
+        }
+
+        // Personal casual sellers can upgrade into a Partner Motor Shop,
+        // and rejected partner shop applicants can re-submit.
+        if (
+            $existing->isPersonalSeller()
+            || $existing->verification_status === Seller::VERIFICATION_REJECTED
+        ) {
+            return Response::allow();
+        }
+
+        return Response::deny('You already have a seller profile.');
     }
 
     public function update(User $user, Seller $seller): bool
     {
-        return $seller->user_id === $user->id;
+        return (int) $seller->user_id === (int) $user->id;
     }
 
     public function delete(User $user, Seller $seller): bool
     {
-        return $seller->user_id === $user->id || $user->isAdmin();
+        return (int) $seller->user_id === (int) $user->id || $user->isAdmin();
     }
 
-    // Admin only. The route is already inside the admin group; this is the second lock.
     public function verify(User $user, Seller $seller): bool
     {
         return $user->isAdmin();

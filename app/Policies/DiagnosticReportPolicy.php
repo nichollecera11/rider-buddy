@@ -21,7 +21,17 @@ class DiagnosticReportPolicy
      */
     public function view(User $user, DiagnosticReport $diagnosticReport): bool
     {
-        return $diagnosticReport->consultation->user_id === $user->id || ($user->mechanic && $diagnosticReport->mechanic_id === $user->mechanic->id);
+        // Riders can always view reports for their own consultations.
+        if ($diagnosticReport->consultation->user_id === $user->id) {
+            return true;
+        }
+
+        // Mechanic-side access requires an eligible Mechanic Mode account.
+        $mechanic = $user->mechanic;
+
+        return $user->canUseMechanicMode()
+            && $mechanic !== null
+            && $diagnosticReport->mechanic_id === $mechanic->id;
     }
 
     /**
@@ -37,7 +47,14 @@ class DiagnosticReportPolicy
      */
     public function update(User $user, DiagnosticReport $diagnosticReport): bool
     {
-        return $user->mechanic && $diagnosticReport->mechanic->user_id === $user->id;
+        $mechanic = $user->mechanic;
+        $reportMechanic = $diagnosticReport->mechanic;
+
+        return $user->canUseMechanicMode()
+            && $mechanic !== null
+            && $reportMechanic !== null
+            && $reportMechanic->id === $mechanic->id
+            && $diagnosticReport->status === 'draft';
     }
 
     /**
@@ -45,7 +62,7 @@ class DiagnosticReportPolicy
      */
     public function delete(User $user, DiagnosticReport $diagnosticReport): bool
     {
-        return  $this->update($user, $diagnosticReport);
+        return $user->isAdmin();
     }
 
     /**
